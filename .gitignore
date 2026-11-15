@@ -11,3 +11,5 @@ wheels/
 
 .python-version
 .vscode
+
+/web

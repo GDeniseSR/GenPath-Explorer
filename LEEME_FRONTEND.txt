@@ -1,0 +1,49 @@
+GENPATH EXPLORER - COMO ABRIR LA APP
+====================================
+
+La carpeta "frontend" ya contiene la app React compilada, asi que para usarla
+solo hace falta arrancar el backend como siempre:
+
+  1. Instalar dependencias (una vez):   uv sync
+     (o, sin uv:  pip install -r requirements.txt  con las de pyproject.toml)
+  2. Arrancar:                           uv run main.py
+     Se abre la ventana de GenPath Explorer.
+  3. Tambien se puede abrir en el navegador:  http://127.0.0.1:8000
+     Documentacion de la API:                 http://127.0.0.1:8000/docs
+
+MODIFICAR EL FRONTEND (carpeta "web")
+-------------------------------------
+Hace falta Node 18 o superior.
+
+  cd web
+  npm install          (una vez)
+  npm run dev          abre http://localhost:5173 con recarga en vivo
+                       (las llamadas a /api van al backend, que debe estar
+                       arrancado en el puerto 8000)
+  npm run build        compila y deja el resultado en ../frontend, que es
+                       lo que sirve FastAPI. Hay que hacerlo antes de empaquetar.
+
+ESTRUCTURA DE web/src
+---------------------
+  api/client.js        todas las llamadas al backend (un solo sitio)
+  hooks/useData.js     carga datasets, archivos y rutas desde la API
+  lib/analysis.js      calculo de patrones, parejas y genes (en el navegador)
+  lib/messages.js      traduce los codigos de aviso/error del backend
+  views/               una pestana por archivo
+  components/          cabecera, filtros, graficos, ficha de gen, buscador
+
+QUE USA LA API DE VERDAD Y QUE NO
+---------------------------------
+Conectado al backend:
+  - Datasets: listar, activar, renombrar, borrar uno o todos
+  - Subir archivos (dataset nuevo o anadir al activo) y plantilla CSV
+  - Archivos: cambiar tipo celular, coleccion y columnas; borrar
+  - Rutas de cada archivo (/api/file/{id}/pathways)
+
+Todavia en el navegador (no hay endpoint):
+  - Patrones, similitud y genes comunes: lib/analysis.js
+  - Interpretacion: es una plantilla local. El punto de conexion para el
+    chatbot es la funcion requestInterpretation en views/Interpretacion.jsx
+  - Ficha de gen: nombres de ejemplo en components/Overlays.jsx
+
+El prototipo original queda en prototipo/ por si hace falta compararlo.
