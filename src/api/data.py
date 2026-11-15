@@ -1,0 +1,272 @@
+from datetime import datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
+from pydantic import WithJsonSchema
+
+from src.api.models import (
+    AddFilesResponse,
+    DatasetDetailResponse,
+    DatasetsResponse,
+    DatasetUpdateResponse,
+    DeleteFileResponse,
+    FilePathwaysResponse,
+    FileUpdateResponse,
+    ImportFields,
+    ImportResponse,
+    MessageResponse,
+    UpdateDataset,
+    UpdateFile,
+)
+from src.app_context import AppContext
+from src.database import Database
+from src.file_processing import (
+    COLUMN_ALIASES,
+    process_file,
+    raw_rows_to_table,
+    read_file,
+    table_to_raw_rows,
+)
+
+router = APIRouter(prefix="", tags=["data"])
+
+
+BinaryUploadFile = Annotated[
+    UploadFile,
+    WithJsonSchema({"type": "string", "format": "binary"}),
+]
+
+def import_files_into_dataset(
+    database: Database,
+    dataset_id: int,
+    files: list[BinaryUploadFile],
+) -> list[dict[str, Any]]:
+    """Read and save each file. Problems are returned per file, they never stop the others.
+
+    A file that cannot be read at all has file_id None because nothing is saved.
+    Files that are read but have errors are saved, so their mapping can be fixed.
+    """
+
+    results = []
+
+    for file in files:
+        file_name = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+
+        try:
+            table = read_file(file)
+        except Exception as exc:
+            results.append({
+                "file_id": None,
+                "filename": file_name,
+                "status": "error",
+                "error": {"code": "read_error", "params": {"reason": str(exc)}},
+            })
+            continue
+
+        information = process_file(file_name, table)
+        file_id = database.save_file(dataset_id, file_name, information, table_to_raw_rows(table))
+
+        saved_file = database.get_file(file_id)
+        saved_file.pop("raw_rows")
+        results.append(saved_file)
+
+    return results
+
+
+@router.post("/import")
+def import_files(
+    request: Request,
+    data: Annotated[ImportFields, Form()],
+    files: Annotated[list[BinaryUploadFile], File(min_length=1)],
+) -> ImportResponse:
+    """Create a dataset from the uploaded files."""
+
+    database: Database = request.app.state.context.database
+
+    name = data.dataset_name.strip() or f"Dataset {datetime.now():%Y-%m-%d %H:%M}"
+    dataset_id = database.create_dataset(name, data.dataset_description)
+
+    results = import_files_into_dataset(database, dataset_id, files)
+
+    # Nothing could be read, so there is no reason to keep an empty dataset.
+    if all(result["file_id"] is None for result in results):
+        database.delete_dataset(dataset_id)
+        return {"dataset_id": None, "data_version": None, "files": results}
+
+    return {
+        "dataset_id": dataset_id,
+        "data_version": database.get_dataset(dataset_id)["data_version"],
+        "files": results,
+    }
+
+
+@router.post("/dataset/{dataset_id}/files")
+def add_files(
+    request: Request,
+    dataset_id: int,
+    files: Annotated[list[BinaryUploadFile], File(min_length=1)],
+) -> AddFilesResponse:
+    """Add files to an existing dataset."""
+
+    database: Database = request.app.state.context.database
+
+    if database.get_dataset(dataset_id) is None:
+        raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} not found.")
+
+    results = import_files_into_dataset(database, dataset_id, files)
+
+    return {
+        "dataset_id": dataset_id,
+        "data_version": database.get_dataset(dataset_id)["data_version"],
+        "files": results,
+    }
+
+
+@router.get("/datasets")
+def get_datasets(request: Request) -> DatasetsResponse:
+    context: AppContext = request.app.state.context
+    return {"datasets": context.database.get_datasets()}
+
+
+@router.get("/dataset/{dataset_id}")
+def get_dataset(request: Request, dataset_id: int) -> DatasetDetailResponse:
+    database: Database = request.app.state.context.database
+
+    dataset = database.get_dataset(dataset_id)
+    if dataset is None:
+        raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} not found.")
+
+    return {"dataset": dataset, "files": database.get_files(dataset_id)}
+
+
+@router.put("/dataset/{dataset_id}")
+def update_dataset(request: Request, dataset_id: int, data: UpdateDataset) -> DatasetUpdateResponse:
+    database: Database = request.app.state.context.database
+
+    dataset = database.get_dataset(dataset_id)
+    if dataset is None:
+        raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} not found.")
+
+    name = data.dataset_name if data.dataset_name is not None else dataset["name"]
+    description = (
+        data.dataset_description
+        if data.dataset_description is not None
+        else dataset["description"]
+    )
+
+    database.update_dataset(dataset_id, name, description)
+
+    return {"dataset": database.get_dataset(dataset_id)}
+
+
+@router.delete("/dataset/{dataset_id}")
+def remove_dataset(request: Request, dataset_id: int) -> MessageResponse:
+    database: Database = request.app.state.context.database
+
+    if not database.delete_dataset(dataset_id):
+        raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} not found.")
+
+    return {"message": "Dataset deleted successfully."}
+
+
+@router.delete("/datasets")
+def clear_datasets(request: Request) -> MessageResponse:
+    database: Database = request.app.state.context.database
+    deleted = database.delete_datasets()
+    return {"message": f"Deleted {deleted} dataset(s)."}
+
+
+@router.get("/file/{file_id}/pathways")
+def get_file_pathways(request: Request, file_id: int) -> FilePathwaysResponse:
+    database: Database = request.app.state.context.database
+
+    if database.get_file(file_id) is None:
+        raise HTTPException(status_code=404, detail=f"File {file_id} not found.")
+
+    return {
+        "file_id": file_id,
+        "pathways": database.get_pathways(file_id),
+    }
+
+
+@router.put("/file/{file_id}")
+def update_file(request: Request, file_id: int, data: UpdateFile) -> FileUpdateResponse:
+    """Change the cell type, the collection and/or the column mapping of a file.
+
+    Returns the updated file and the new data version, so the page can redraw.
+    """
+
+    database: Database = request.app.state.context.database
+
+    file = database.get_file(file_id)
+    if file is None:
+        raise HTTPException(status_code=404, detail=f"File {file_id} not found.")
+
+    if data.column_mapping is not None:
+        # An empty text means "no column", the same as None.
+        column_mapping = {field: column or None for field, column in data.column_mapping.items()}
+
+        unknown_fields = [field for field in column_mapping if field not in COLUMN_ALIASES]
+        unknown_columns = [
+            column for column in column_mapping.values()
+            if column is not None and column not in file["headers"]
+        ]
+
+        if unknown_fields or unknown_columns:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown fields: {unknown_fields}. Unknown columns: {unknown_columns}."
+            )
+
+        table = raw_rows_to_table(file["headers"], file["raw_rows"])
+        information = process_file(file["filename"], table, column_mapping)
+        database.update_file_processing(file_id, information)
+
+    if data.cell_type is not None or data.collection is not None:
+        current = database.get_file(file_id)
+        database.update_file(
+            file_id,
+            data.cell_type if data.cell_type is not None else current["cell_type"],
+            data.collection if data.collection is not None else current["collection"],
+        )
+
+    updated_file = database.get_file(file_id)
+    updated_file.pop("raw_rows")
+
+    return {
+        "file": updated_file,
+        "data_version": database.get_dataset(updated_file["dataset_id"])["data_version"],
+    }
+
+
+@router.delete("/file/{file_id}")
+def remove_file(request: Request, file_id: int) -> DeleteFileResponse:
+    database: Database = request.app.state.context.database
+
+    file = database.get_file(file_id)
+    if file is None:
+        raise HTTPException(status_code=404, detail=f"File {file_id} not found.")
+
+    database.delete_file(file_id)
+
+    return {"data_version": database.get_dataset(file["dataset_id"])["data_version"]}
+
+
+TEMPLATE_CSV = (
+    "Description,setSize,enrichmentScore,NES,pvalue,p.adjust,qvalue,rank,core_enrichment\n"
+    "HALLMARK_P53_PATHWAY,136,0.5767,1.8307,0.00000555,0.000136,0.000091,1091,TP53/CDKN1A/MDM2/BAX/GADD45A\n"
+    "HALLMARK_MYOGENESIS,88,-0.6895,-2.1190,0.00000168,0.000082,0.000055,164,GSN/IGFBP7/APOD/DES/ACTA1\n"
+    "HALLMARK_HYPOXIA,132,0.3120,1.1840,0.08400000,0.215000,0.162000,622,VEGFA/ENO1/LDHA/PGK1\n"
+)
+
+
+@router.get("/template", responses={200: {"content": {"text/csv": {}}, "description": "GSEA CSV template"}})
+def download_template() -> Response:
+    """Download an example GSEA CSV template with standard clusterProfiler headers."""
+    return Response(
+        content=TEMPLATE_CSV,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="plantilla_gsea.csv"'
+        },
+    )
