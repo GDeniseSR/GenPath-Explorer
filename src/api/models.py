@@ -14,6 +14,19 @@ class Filters(BaseModel):
     name_query: str = ""
 
 
+class PathwayFilters(BaseModel):
+    # Every filter is optional: one that is not sent does not restrict anything.
+    max_adjusted_p_value: float | None = Field(None, ge=0.001, le=0.25)
+    min_abs_enrichment_score: float = Field(0, ge=0, le=3)
+    direction: Literal["all", "up", "down"] = "all"
+    name_query: str = ""
+
+
+class CountFilters(PathwayFilters):
+    # Only the files of this collection count.
+    collection: str | None = None
+
+
 class PathwayOut(BaseModel):
     pathway_id: str
     size: int | None
@@ -53,6 +66,27 @@ class UpdateFile(BaseModel):
     column_mapping: dict[str, str | None] | None = None
 
 
+class Favourites(BaseModel):
+    pathways: list[str] = []
+    genes: list[str] = []
+
+
+class Preferences(BaseModel):
+    """Used to read the preferences and to change them.
+
+    When changing them, only the fields that are sent are saved.
+    A field is replaced as a whole: send the full favourites or the full
+    list of hidden columns, not just what changed. Favourites are global,
+    not per dataset.
+    """
+
+    theme: Literal["light", "dark"] | None = None  # None: follow the system
+    favourites: Favourites = Favourites()
+    pin_first_column: bool = True
+    hidden_columns: list[str] = []
+    last_dataset_id: int | None = None
+
+
 class FileMessageOut(BaseModel):
     code: str
     params: dict[str, Any]
@@ -65,6 +99,12 @@ class DatasetOut(BaseModel):
     source: Literal["upload", "real", "demo"]
     data_version: int
     created_at: str
+
+
+class DatasetSummaryOut(DatasetOut):
+    file_count: int
+    cell_type_count: int
+    error_file_count: int
 
 
 class SavedFileOut(BaseModel):
@@ -83,6 +123,11 @@ class SavedFileOut(BaseModel):
     rows_read: int
     imported_at: str
     pathway_count: int
+
+
+class DatasetFileOut(SavedFileOut):
+    # Pathways that pass the filters. Without filters it is pathway_count.
+    significant_count: int
 
 
 class ReadErrorFileOut(BaseModel):
@@ -105,12 +150,12 @@ class AddFilesResponse(BaseModel):
 
 
 class DatasetsResponse(BaseModel):
-    datasets: list[DatasetOut]
+    datasets: list[DatasetSummaryOut]
 
 
 class DatasetDetailResponse(BaseModel):
     dataset: DatasetOut
-    files: list[SavedFileOut]
+    files: list[DatasetFileOut]
 
 
 class DatasetUpdateResponse(BaseModel):

@@ -19,12 +19,24 @@ DB_PATH = (
 
 # Increase this number every time the tables change and add a step to
 # Database.initialize() that upgrades databases from the previous version.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 DATASET_COLUMNS = """
     id AS dataset_id, name, description, source, data_version, created_at
 """
+
+# The dataset selector also needs a few counts per dataset. Files with errors
+# have no pathways, so they are not counted as cell types.
+DATASET_SUMMARY_COLUMNS = DATASET_COLUMNS + """,
+    (SELECT COUNT(*) FROM files
+        WHERE files.dataset_id = datasets.id) AS file_count,
+    (SELECT COUNT(DISTINCT cell_type) FROM files
+        WHERE files.dataset_id = datasets.id AND status != 'error') AS cell_type_count,
+    (SELECT COUNT(*) FROM files
+        WHERE files.dataset_id = datasets.id AND status = 'error') AS error_file_count
+"""
+
 # Columns of the files table sent to the frontend. The raw rows are left out
 # because they can be large; get_file() adds them when they are needed.
 
@@ -33,6 +45,16 @@ FILE_COLUMNS = """
     status, error_json, warnings_json, headers_json, column_mapping_json,
     significance_source, rows_read, imported_at,
     (SELECT COUNT(*) FROM pathways WHERE pathways.file_id = files.id) AS pathway_count
+"""
+
+# The significance value of a pathway is the column its file uses.
+# Needs the pathways and files tables in the query.
+SIGNIFICANCE_SQL = """
+    CASE files.significance_source
+        WHEN 'padj' THEN pathways.padj
+        WHEN 'qvalue' THEN pathways.qvalue
+        ELSE pathways.pvalue
+    END
 """
 
 DROP_TABLES_SQL = """
@@ -119,6 +141,15 @@ CREATE_TABLES_SQL = """
 """
 
 
+# Added in schema version 2. Each preference is one row, and its value is JSON.
+CREATE_PREFERENCES_SQL = """
+    CREATE TABLE preferences (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL
+    );
+"""
+
+
 class Database:
     def __init__(self, path: Path | None = None):
         self.path = path or DB_PATH
@@ -152,13 +183,19 @@ class Database:
                 conn.executescript(
                     DROP_TABLES_SQL
                     + CREATE_TABLES_SQL
+                    + "PRAGMA user_version = 1;"
+                )
+
+            if version < 2:
+                conn.executescript(
+                    CREATE_PREFERENCES_SQL
                     + f"PRAGMA user_version = {SCHEMA_VERSION};"
                 )
 
             # Future upgrades go here, for example:
-            # if version < 2:
+            # if version < 3:
             #     conn.execute("ALTER TABLE files ADD COLUMN ...")
-            #     conn.execute("PRAGMA user_version = 2")
+            #     conn.execute("PRAGMA user_version = 3")
 
     # ---------------------------------------------------------------- datasets
 
@@ -180,9 +217,11 @@ class Database:
             return dict(row) if row else None
 
     def get_datasets(self) -> list[dict[str, Any]]:
+        """All datasets, newest first, with their file and cell type counts."""
+
         with self.connection() as conn:
             rows = conn.execute(
-                f"SELECT {DATASET_COLUMNS} FROM datasets ORDER BY created_at DESC, id DESC"
+                f"SELECT {DATASET_SUMMARY_COLUMNS} FROM datasets ORDER BY created_at DESC, id DESC"
             ).fetchall()
 
             return [dict(row) for row in rows]
@@ -391,11 +430,29 @@ class Database:
 
     # ---------------------------------------------------------------- pathways
 
-    def get_pathways(self, file_id: int) -> list[dict[str, Any]]:
+    def get_pathways(
+        self,
+        file_id: int,
+        max_adjusted_p_value: float | None = None,
+        min_abs_enrichment_score: float = 0,
+        direction: str = "all",
+        name_query: str = "",
+    ) -> list[dict[str, Any]]:
+        """Pathways of a file. Without filters, all of them."""
+
+        conditions, parameters = self._pathway_conditions(
+            max_adjusted_p_value, min_abs_enrichment_score, direction, name_query
+        )
+
         with self.connection() as conn:
             rows = conn.execute(
-                "SELECT * FROM pathways WHERE file_id = ?",
-                (file_id,)
+                f"""
+                SELECT pathways.*
+                FROM pathways
+                JOIN files ON files.id = pathways.file_id
+                WHERE pathways.file_id = ? AND {" AND ".join(conditions)}
+                """,
+                [file_id, *parameters]
             ).fetchall()
 
             results = []
@@ -406,6 +463,95 @@ class Database:
                 results.append(pathway)
 
             return results
+
+    def get_current_file_ids(self, dataset_id: int, collection: str) -> list[int]:
+        """Ids of the files that count for a collection, used by counts and analysis.
+
+        Files with errors are left out. If two files have the same cell type,
+        only the most recent one counts (the one with the highest id).
+        """
+
+        with self.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT id FROM (
+                    SELECT
+                        id,
+                        ROW_NUMBER() OVER (PARTITION BY cell_type ORDER BY id DESC) AS recency
+                    FROM files
+                    WHERE dataset_id = ? AND collection = ? AND status != 'error'
+                )
+                WHERE recency = 1
+                ORDER BY id
+                """,
+                (dataset_id, collection)
+            ).fetchall()
+
+            return [row["id"] for row in rows]
+
+    def count_significant_pathways(
+        self,
+        dataset_id: int,
+        collection: str | None = None,
+        max_adjusted_p_value: float | None = None,
+        min_abs_enrichment_score: float = 0,
+        direction: str = "all",
+        name_query: str = "",
+    ) -> dict[int, int]:
+        """Pathways that pass the filters, per file id. Files with none are not included.
+
+        Files with errors are skipped. If a collection is given, only the files
+        that count for it (see get_current_file_ids) are used.
+        Without filters this is the number of pathways of each file.
+        """
+
+        conditions, parameters = self._pathway_conditions(
+            max_adjusted_p_value, min_abs_enrichment_score, direction, name_query
+        )
+
+        conditions += ["files.dataset_id = ?", "files.status != 'error'"]
+        parameters.append(dataset_id)
+
+        if collection is not None:
+            file_ids = self.get_current_file_ids(dataset_id, collection)
+            conditions.append(f"files.id IN ({', '.join('?' * len(file_ids))})")
+            parameters += file_ids
+
+        with self.connection() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT files.id AS file_id, COUNT(*) AS significant_count
+                FROM pathways
+                JOIN files ON files.id = pathways.file_id
+                WHERE {" AND ".join(conditions)}
+                GROUP BY files.id
+                """,
+                parameters
+            ).fetchall()
+
+            return {row["file_id"]: row["significant_count"] for row in rows}
+
+    # ------------------------------------------------------------- preferences
+
+    def get_preferences(self) -> dict[str, Any]:
+        """The saved preferences. Preferences that were never saved are not included."""
+
+        with self.connection() as conn:
+            rows = conn.execute("SELECT key, value_json FROM preferences").fetchall()
+
+            return {row["key"]: json.loads(row["value_json"]) for row in rows}
+
+    def update_preferences(self, values: dict[str, Any]):
+        """Save the given preferences. The other ones keep their value."""
+
+        with self.connection() as conn:
+            conn.executemany(
+                """
+                INSERT INTO preferences (key, value_json) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json
+                """,
+                [(key, json.dumps(value)) for key, value in values.items()]
+            )
 
     # ---------------------------------------------------------- seeded folders
 
@@ -454,6 +600,42 @@ class Database:
             """,
             records
         )
+
+    @staticmethod
+    def _pathway_conditions(
+        max_adjusted_p_value: float | None,
+        min_abs_enrichment_score: float,
+        direction: str,
+        name_query: str,
+    ) -> tuple[list[str], list[Any]]:
+        """SQL conditions and values for the pathway filters.
+
+        A filter that is not set adds no restriction. The name query is not
+        case sensitive and also matches the pathway name with spaces instead of "_".
+        """
+
+        conditions = ["ABS(pathways.nes) >= ?"]
+        parameters: list[Any] = [min_abs_enrichment_score]
+
+        if max_adjusted_p_value is not None:
+            # Small margin so a value equal to the limit still passes.
+            conditions.append(f"{SIGNIFICANCE_SQL} <= ?")
+            parameters.append(max_adjusted_p_value + 1e-12)
+
+        if direction == "up":
+            conditions.append("pathways.nes > 0")
+        elif direction == "down":
+            conditions.append("pathways.nes < 0")
+
+        query = name_query.strip().lower()
+        if query:
+            conditions.append(
+                "(instr(lower(pathways.pathway_id), ?) > 0"
+                " OR instr(lower(replace(pathways.pathway_id, '_', ' ')), ?) > 0)"
+            )
+            parameters += [query, query]
+
+        return conditions, parameters
 
     @staticmethod
     def _increase_data_version(conn: sqlite3.Connection, dataset_id: int):

@@ -1,11 +1,21 @@
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from pydantic import WithJsonSchema
 
 from src.api.models import (
     AddFilesResponse,
+    CountFilters,
     DatasetDetailResponse,
     DatasetsResponse,
     DatasetUpdateResponse,
@@ -15,6 +25,8 @@ from src.api.models import (
     ImportFields,
     ImportResponse,
     MessageResponse,
+    PathwayFilters,
+    Preferences,
     UpdateDataset,
     UpdateFile,
 )
@@ -129,14 +141,26 @@ def get_datasets(request: Request) -> DatasetsResponse:
 
 
 @router.get("/dataset/{dataset_id}")
-def get_dataset(request: Request, dataset_id: int) -> DatasetDetailResponse:
+def get_dataset(
+    request: Request,
+    dataset_id: int,
+    filters: Annotated[CountFilters, Query()],
+) -> DatasetDetailResponse:
+    """A dataset with its files. Each file has significant_count for the filters sent."""
+
     database: Database = request.app.state.context.database
 
     dataset = database.get_dataset(dataset_id)
     if dataset is None:
         raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} not found.")
 
-    return {"dataset": dataset, "files": database.get_files(dataset_id)}
+    counts = database.count_significant_pathways(dataset_id, **filters.model_dump())
+
+    files = database.get_files(dataset_id)
+    for file in files:
+        file["significant_count"] = counts.get(file["file_id"], 0)
+
+    return {"dataset": dataset, "files": files}
 
 
 @router.put("/dataset/{dataset_id}")
@@ -177,7 +201,13 @@ def clear_datasets(request: Request) -> MessageResponse:
 
 
 @router.get("/file/{file_id}/pathways")
-def get_file_pathways(request: Request, file_id: int) -> FilePathwaysResponse:
+def get_file_pathways(
+    request: Request,
+    file_id: int,
+    filters: Annotated[PathwayFilters, Query()],
+) -> FilePathwaysResponse:
+    """The pathways of a file. Only the ones that pass the filters sent."""
+
     database: Database = request.app.state.context.database
 
     if database.get_file(file_id) is None:
@@ -185,7 +215,7 @@ def get_file_pathways(request: Request, file_id: int) -> FilePathwaysResponse:
 
     return {
         "file_id": file_id,
-        "pathways": database.get_pathways(file_id),
+        "pathways": database.get_pathways(file_id, **filters.model_dump()),
     }
 
 
@@ -250,6 +280,21 @@ def remove_file(request: Request, file_id: int) -> DeleteFileResponse:
     database.delete_file(file_id)
 
     return {"data_version": database.get_dataset(file["dataset_id"])["data_version"]}
+
+
+@router.get("/preferences")
+def get_preferences(request: Request) -> Preferences:
+    database: Database = request.app.state.context.database
+    return Preferences(**database.get_preferences())
+
+
+@router.put("/preferences")
+def update_preferences(request: Request, data: Preferences) -> Preferences:
+    """Save only the preferences that are sent. Returns all of them."""
+
+    database: Database = request.app.state.context.database
+    database.update_preferences(data.model_dump(exclude_unset=True))
+    return Preferences(**database.get_preferences())
 
 
 TEMPLATE_CSV = (
