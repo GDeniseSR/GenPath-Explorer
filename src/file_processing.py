@@ -291,7 +291,15 @@ def get_cell(row: dict[str, Any], column_mapping: ColumnMapping, field: str) -> 
     return row.get(column)
 
 
-def pick_significance_source(column_mapping: ColumnMapping) -> SignificanceSource | None:
+def pick_significance_source(
+    column_mapping: ColumnMapping,
+    chosen_source: SignificanceSource | None = None,
+) -> SignificanceSource | None:
+    """The chosen column if the file has it, otherwise the most preferred one the file has."""
+
+    if chosen_source and column_mapping.get(chosen_source):
+        return chosen_source
+
     for field in SIGNIFICANCE_PRIORITY:
         if column_mapping.get(field):
             return field
@@ -303,12 +311,15 @@ def process_file(
     file_name: str,
     file_df: pd.DataFrame,
     column_mapping: ColumnMapping | None = None,
+    chosen_significance_source: SignificanceSource | None = None,
 ) -> FileInformation:
     """Turn the table of one file into normalized pathways.
 
     Problems with the file are returned in the result (status, error and
     warnings), not raised. If `column_mapping` is None the columns are
     detected automatically; pass one to use the columns chosen by the user.
+    `chosen_significance_source` is the significance column chosen by the user.
+    If the file has no such column, the automatic priority is used.
     """
 
     headers = [str(column) for column in file_df.columns]
@@ -335,7 +346,7 @@ def process_file(
         return information
 
     # Pathway ID, NES and one significance column are mandatory.
-    significance_source = pick_significance_source(column_mapping)
+    significance_source = pick_significance_source(column_mapping, chosen_significance_source)
     information["significance_source"] = significance_source
 
     missing_columns = []

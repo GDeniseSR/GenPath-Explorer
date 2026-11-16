@@ -5,6 +5,7 @@ from pydantic import BaseModel, StringConstraints
 # Text without spaces at the start or end, and not empty.
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
+
 class PathwayOut(BaseModel):
     pathway_id: str
     size: int | None
@@ -42,6 +43,10 @@ class UpdateFile(BaseModel):
     # The complete mapping, for example {"nes": "Score", "genes": None}.
     # None means that no column is used for that field.
     column_mapping: dict[str, str | None] | None = None
+
+    # The column that decides which pathways are significant, or "auto" to
+    # pick it automatically. It must be mapped to a column of the file.
+    significance_source: Literal["padj", "qvalue", "pvalue", "auto"] | None = None
 
 
 class Favourites(BaseModel):
@@ -98,6 +103,7 @@ class SavedFileOut(BaseModel):
     headers: list[str]
     column_mapping: dict[str, str | None]
     significance_source: Literal["padj", "qvalue", "pvalue"] | None
+    chosen_significance_source: Literal["padj", "qvalue", "pvalue"] | None  # None: automatic.
     rows_read: int
     imported_at: str
     pathway_count: int

@@ -8,7 +8,7 @@ from platformdirs import user_data_path
 
 from src.config import APP_NAME
 from src.file_processing import FileInformation
-from src.pathways import Pathway, StoredPathway
+from src.pathways import Pathway, SignificanceSource, StoredPathway
 
 DB_PATH = (
     user_data_path(
@@ -21,7 +21,7 @@ DB_PATH = (
 
 # Increase this number every time the tables change and add a step to
 # Database.initialize() that upgrades databases from the previous version.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 DATASET_COLUMNS = """
@@ -51,7 +51,7 @@ PATHWAY_COLUMNS = """
 FILE_COLUMNS = """
     id AS file_id, dataset_id, filename, cell_type, collection, collection_edited,
     status, error_json, warnings_json, headers_json, column_mapping_json,
-    significance_source, rows_read, imported_at,
+    significance_source, chosen_significance_source, rows_read, imported_at,
     (SELECT COUNT(*) FROM pathways WHERE pathways.file_id = files.id) AS pathway_count
 """
 
@@ -148,6 +148,14 @@ CREATE_PREFERENCES_SQL = """
 """
 
 
+# Added in schema version 3. NULL means that the significance column is
+# picked automatically; otherwise it is the one the user chose.
+ADD_CHOSEN_SIGNIFICANCE_SQL = """
+    ALTER TABLE files ADD COLUMN chosen_significance_source TEXT
+        CHECK (chosen_significance_source IN ('padj', 'qvalue', 'pvalue'));
+"""
+
+
 class Database:
     def __init__(self, path: Path | None = None):
         self.path = path or DB_PATH
@@ -187,13 +195,19 @@ class Database:
             if version < 2:
                 conn.executescript(
                     CREATE_PREFERENCES_SQL
+                    + "PRAGMA user_version = 2;"
+                )
+
+            if version < 3:
+                conn.executescript(
+                    ADD_CHOSEN_SIGNIFICANCE_SQL
                     + f"PRAGMA user_version = {SCHEMA_VERSION};"
                 )
 
             # Future upgrades go here, for example:
-            # if version < 3:
+            # if version < 4:
             #     conn.execute("ALTER TABLE files ADD COLUMN ...")
-            #     conn.execute("PRAGMA user_version = 3")
+            #     conn.execute("PRAGMA user_version = 4")
 
     # ---------------------------------------------------------------- datasets
 
@@ -383,8 +397,15 @@ class Database:
 
             return True
 
-    def update_file_processing(self, file_id: int, information: FileInformation) -> bool:
+    def update_file_processing(
+        self,
+        file_id: int,
+        information: FileInformation,
+        chosen_significance_source: SignificanceSource | None,
+    ) -> bool:
         """Replace the pathways and status of a file after reading it again.
+
+        chosen_significance_source is the column the user chose, or None for automatic.
 
         The cell type is not changed, and neither is the collection if the
         user typed it.
@@ -415,6 +436,7 @@ class Database:
                     warnings_json = ?,
                     column_mapping_json = ?,
                     significance_source = ?,
+                    chosen_significance_source = ?,
                     rows_read = ?
                 WHERE id = ?
                 """,
@@ -425,6 +447,7 @@ class Database:
                     json.dumps(information["warnings"]),
                     json.dumps(information["column_mapping"]),
                     information["significance_source"],
+                    chosen_significance_source,
                     information["rows_read"],
                     file_id,
                 )

@@ -245,7 +245,7 @@ def get_file_pathways(
 
 @router.put("/file/{file_id}")
 def update_file(request: Request, file_id: int, data: UpdateFile) -> FileUpdateResponse:
-    """Change the cell type, the collection and/or the column mapping of a file.
+    """Change the cell type, the collection, the column mapping and/or the significance column.
 
     Returns the updated file and the new data version, so the page can redraw.
     """
@@ -256,25 +256,42 @@ def update_file(request: Request, file_id: int, data: UpdateFile) -> FileUpdateR
     if file is None:
         raise HTTPException(status_code=404, detail=f"File {file_id} not found.")
 
-    if data.column_mapping is not None:
-        # An empty text means "no column", the same as None.
-        column_mapping = {field: column or None for field, column in data.column_mapping.items()}
+    if data.column_mapping is not None or data.significance_source is not None:
+        column_mapping = file["column_mapping"]
 
-        unknown_fields = [field for field in column_mapping if field not in COLUMN_ALIASES]
-        unknown_columns = [
-            column for column in column_mapping.values()
-            if column is not None and column not in file["headers"]
-        ]
+        if data.column_mapping is not None:
+            # An empty text means "no column", the same as None.
+            column_mapping = {field: column or None for field, column in data.column_mapping.items()}
 
-        if unknown_fields or unknown_columns:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Unknown fields: {unknown_fields}. Unknown columns: {unknown_columns}."
-            )
+            unknown_fields = [field for field in column_mapping if field not in COLUMN_ALIASES]
+            unknown_columns = [
+                column for column in column_mapping.values()
+                if column is not None and column not in file["headers"]
+            ]
+
+            if unknown_fields or unknown_columns:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unknown fields: {unknown_fields}. Unknown columns: {unknown_columns}."
+                )
+
+        # Not sent: keep the current choice. "auto": back to the automatic choice.
+        chosen_source = file["chosen_significance_source"]
+
+        if data.significance_source == "auto":
+            chosen_source = None
+        elif data.significance_source is not None:
+            chosen_source = data.significance_source
+
+            if not column_mapping.get(chosen_source):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"The file has no column mapped to {chosen_source}."
+                )
 
         table = raw_rows_to_table(file["headers"], file["raw_rows"])
-        information = process_file(file["filename"], table, column_mapping)
-        database.update_file_processing(file_id, information)
+        information = process_file(file["filename"], table, column_mapping, chosen_source)
+        database.update_file_processing(file_id, information, chosen_source)
 
     if data.cell_type is not None or data.collection is not None:
         current = database.get_file(file_id)
