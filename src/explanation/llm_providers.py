@@ -1,0 +1,146 @@
+
+import json
+import re
+from typing import Literal, get_args
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+import keyring
+import keyring.errors
+from fastapi import HTTPException
+from pydantic import SecretStr
+
+from src.config import APP_SERVICE
+
+AllowedProvider = Literal["gemini", "groq"]
+ALLOWED_PROVIDERS = get_args(AllowedProvider)
+
+
+def is_api_key_set(provider: AllowedProvider) -> bool:
+    try:
+        api_key = keyring.get_password(APP_SERVICE, provider)
+    except keyring.errors.NoKeyringError:
+        # No secure keyring backend available on this system
+        return False
+
+    return bool(api_key and api_key.strip())
+
+
+def get_api_key(provider: AllowedProvider) -> SecretStr:
+    if provider not in ALLOWED_PROVIDERS:
+        raise ValueError(f"Unsupported provider: {provider}")
+
+    try:
+        api_key = keyring.get_password(APP_SERVICE, provider)
+    except keyring.errors.NoKeyringError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="No secure OS keyring backend available on this system.",
+        ) from exc
+
+    if not api_key or not api_key.strip():
+        raise HTTPException(
+            status_code=400,
+            detail=f"{provider} API key is not configured",
+        )
+
+    return SecretStr(api_key.strip())
+
+
+def fetch_json(url: str, headers: dict[str, str]) -> dict:
+    merged_headers = {
+        "User-Agent": "GenPathExplorer/1.0",
+        "Accept": "application/json",
+        **headers,
+    }
+    request = Request(url, headers=merged_headers)
+    with urlopen(request, timeout=15) as response:
+        return json.loads(response.read())
+
+
+EXCLUDED_MODEL_TERMS = (
+    "whisper", "transcri", "speech", "tts", "orpheus", "audio", "live", "lyria",
+    "image", "nano-banana", "nano banana", "veo", "omni", "ocr",
+    "embed", "guard", "moderation", "robotics", "computer-use", "deep-research", "aqa",
+    "antigravity", "customtools",
+)
+
+GEMINI_PRIMARY_MODELS = {
+    "gemini-flash-latest": "Gemini Flash (Balanceado)",
+    "gemini-flash-lite-latest": "Gemini Flash-Lite (Rápido)",
+    "gemini-4-hydrogen": "Gemini 4 Hydrogen (Mellor Gratuíto)",
+}
+
+GROQ_ALLOWED_MODELS = {
+    "openai/gpt-oss-120b": "GPT-OSS 120B (Mellor)",
+    "openai/gpt-oss-20b": "GPT-OSS 20B (Rápido)",
+}
+
+
+def _is_text_model(model_id: str, display_name: str = "", exclude_preview: bool = False) -> bool:
+    text = f"{model_id} {display_name}".lower()
+    if exclude_preview and "preview" in text:
+        return False
+    return not any(term in text for term in EXCLUDED_MODEL_TERMS)
+
+
+def _gemini_sort_key(model: dict) -> tuple:
+    mid = model["id"]
+    nums = [int(n) for n in re.findall(r"\d+", mid)]
+    return (mid.endswith("-latest"), not mid.startswith("gemma-"), nums, mid)
+
+
+def get_gemini_models(api_key: SecretStr) -> list[dict]:
+    models = []
+    page_token = None
+    headers = {"x-goog-api-key": api_key.get_secret_value()}
+
+    while True:
+        params = {"pageSize": 100, **({"pageToken": page_token} if page_token else {})}
+        data = fetch_json(
+            f"https://generativelanguage.googleapis.com/v1beta/models?{urlencode(params)}",
+            headers,
+        )
+        for model in data.get("models") or []:
+            if "generateContent" not in model.get("supportedGenerationMethods", []):
+                continue
+            model_id = model["name"].removeprefix("models/")
+            display_name = model.get("displayName") or model_id
+            if not _is_text_model(model_id, display_name, exclude_preview=True):
+                continue
+
+            is_primary = model_id in GEMINI_PRIMARY_MODELS
+            models.append({
+                "id": model_id,
+                "name": GEMINI_PRIMARY_MODELS.get(model_id, display_name),
+                "advanced": not is_primary,
+            })
+
+        page_token = data.get("nextPageToken")
+        if not page_token:
+            break
+
+    primary_order = list(GEMINI_PRIMARY_MODELS)
+    primary = sorted(
+        (m for m in models if not m["advanced"]),
+        key=lambda m: primary_order.index(m["id"]),
+    )
+    advanced = sorted(
+        (m for m in models if m["advanced"]),
+        key=_gemini_sort_key,
+        reverse=True,
+    )
+    return primary + advanced
+
+
+def get_groq_models(api_key: SecretStr) -> list[dict]:
+    data = fetch_json(
+        "https://api.groq.com/openai/v1/models",
+        {"Authorization": f"Bearer {api_key.get_secret_value()}"},
+    )
+    available = {m["id"] for m in (data.get("data") or []) if m.get("active") is not False}
+    return [
+        {"id": mid, "name": label, "advanced": False}
+        for mid, label in GROQ_ALLOWED_MODELS.items()
+        if mid in available
+    ]

@@ -6,11 +6,13 @@ from typing import Any
 
 from platformdirs import user_data_path
 
-from src.file_processing import FileInformation, Pathway
+from src.config import APP_NAME
+from src.file_processing import FileInformation
+from src.pathways import Pathway, StoredPathway
 
 DB_PATH = (
     user_data_path(
-        appname="GenPathExplorer",
+        appname=APP_NAME,
         appauthor=False,
         ensure_exists=True
     )
@@ -37,6 +39,12 @@ DATASET_SUMMARY_COLUMNS = DATASET_COLUMNS + """,
         WHERE files.dataset_id = datasets.id AND status = 'error') AS error_file_count
 """
 
+# Columns of the pathways table.
+PATHWAY_COLUMNS = """
+    pathways.file_id, pathways.pathway_id, pathways.size, pathways.es, pathways.nes,
+    pathways.pvalue, pathways.padj, pathways.qvalue, pathways.rank, pathways.genes_json
+"""
+
 # Columns of the files table sent to the frontend. The raw rows are left out
 # because they can be large; get_file() adds them when they are needed.
 
@@ -45,16 +53,6 @@ FILE_COLUMNS = """
     status, error_json, warnings_json, headers_json, column_mapping_json,
     significance_source, rows_read, imported_at,
     (SELECT COUNT(*) FROM pathways WHERE pathways.file_id = files.id) AS pathway_count
-"""
-
-# The significance value of a pathway is the column its file uses.
-# Needs the pathways and files tables in the query.
-SIGNIFICANCE_SQL = """
-    CASE files.significance_source
-        WHEN 'padj' THEN pathways.padj
-        WHEN 'qvalue' THEN pathways.qvalue
-        ELSE pathways.pvalue
-    END
 """
 
 DROP_TABLES_SQL = """
@@ -326,6 +324,31 @@ class Database:
 
             return self._file_from_row(row) if row else None
 
+    def get_current_files(self, dataset_id: int, collection: str) -> list[dict[str, Any]]:
+        """The files that count for a collection, used by the counts and the analysis.
+
+        Files with errors are left out. If two files have the same cell type,
+        only the most recent one counts (the one with the highest id).
+        """
+
+        with self.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT file_id, cell_type, filename, significance_source FROM (
+                    SELECT
+                        id AS file_id, cell_type, filename, significance_source,
+                        ROW_NUMBER() OVER (PARTITION BY cell_type ORDER BY id DESC) AS recency
+                    FROM files
+                    WHERE dataset_id = ? AND collection = ? AND status != 'error'
+                )
+                WHERE recency = 1
+                ORDER BY file_id
+                """,
+                (dataset_id, collection)
+            ).fetchall()
+
+            return [dict(row) for row in rows]
+
     def update_file(self, file_id: int, cell_type: str, collection: str) -> bool:
         """Change the cell type and collection of a file. Returns False if it does not exist."""
 
@@ -430,29 +453,24 @@ class Database:
 
     # ---------------------------------------------------------------- pathways
 
-    def get_pathways(
-        self,
-        file_id: int,
-        max_adjusted_p_value: float | None = None,
-        min_abs_enrichment_score: float = 0,
-        direction: str = "all",
-        name_query: str = "",
-    ) -> list[dict[str, Any]]:
-        """Pathways of a file. Without filters, all of them."""
+    def get_pathways(self, file_ids: list[int]) -> list[StoredPathway]:
+        """The pathways of the given files.
 
-        conditions, parameters = self._pathway_conditions(
-            max_adjusted_p_value, min_abs_enrichment_score, direction, name_query
-        )
+        Each pathway also has the cell_type and significance_source of its file.
+        """
+
+        placeholders = ", ".join("?" * len(file_ids))
 
         with self.connection() as conn:
             rows = conn.execute(
                 f"""
-                SELECT pathways.*
+                SELECT {PATHWAY_COLUMNS}, files.cell_type, files.significance_source
                 FROM pathways
                 JOIN files ON files.id = pathways.file_id
-                WHERE pathways.file_id = ? AND {" AND ".join(conditions)}
+                WHERE pathways.file_id IN ({placeholders})
+                ORDER BY pathways.id
                 """,
-                [file_id, *parameters]
+                file_ids
             ).fetchall()
 
             results = []
@@ -463,73 +481,6 @@ class Database:
                 results.append(pathway)
 
             return results
-
-    def get_current_file_ids(self, dataset_id: int, collection: str) -> list[int]:
-        """Ids of the files that count for a collection, used by counts and analysis.
-
-        Files with errors are left out. If two files have the same cell type,
-        only the most recent one counts (the one with the highest id).
-        """
-
-        with self.connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT id FROM (
-                    SELECT
-                        id,
-                        ROW_NUMBER() OVER (PARTITION BY cell_type ORDER BY id DESC) AS recency
-                    FROM files
-                    WHERE dataset_id = ? AND collection = ? AND status != 'error'
-                )
-                WHERE recency = 1
-                ORDER BY id
-                """,
-                (dataset_id, collection)
-            ).fetchall()
-
-            return [row["id"] for row in rows]
-
-    def count_significant_pathways(
-        self,
-        dataset_id: int,
-        collection: str | None = None,
-        max_adjusted_p_value: float | None = None,
-        min_abs_enrichment_score: float = 0,
-        direction: str = "all",
-        name_query: str = "",
-    ) -> dict[int, int]:
-        """Pathways that pass the filters, per file id. Files with none are not included.
-
-        Files with errors are skipped. If a collection is given, only the files
-        that count for it (see get_current_file_ids) are used.
-        Without filters this is the number of pathways of each file.
-        """
-
-        conditions, parameters = self._pathway_conditions(
-            max_adjusted_p_value, min_abs_enrichment_score, direction, name_query
-        )
-
-        conditions += ["files.dataset_id = ?", "files.status != 'error'"]
-        parameters.append(dataset_id)
-
-        if collection is not None:
-            file_ids = self.get_current_file_ids(dataset_id, collection)
-            conditions.append(f"files.id IN ({', '.join('?' * len(file_ids))})")
-            parameters += file_ids
-
-        with self.connection() as conn:
-            rows = conn.execute(
-                f"""
-                SELECT files.id AS file_id, COUNT(*) AS significant_count
-                FROM pathways
-                JOIN files ON files.id = pathways.file_id
-                WHERE {" AND ".join(conditions)}
-                GROUP BY files.id
-                """,
-                parameters
-            ).fetchall()
-
-            return {row["file_id"]: row["significant_count"] for row in rows}
 
     # ------------------------------------------------------------- preferences
 
@@ -600,42 +551,6 @@ class Database:
             """,
             records
         )
-
-    @staticmethod
-    def _pathway_conditions(
-        max_adjusted_p_value: float | None,
-        min_abs_enrichment_score: float,
-        direction: str,
-        name_query: str,
-    ) -> tuple[list[str], list[Any]]:
-        """SQL conditions and values for the pathway filters.
-
-        A filter that is not set adds no restriction. The name query is not
-        case sensitive and also matches the pathway name with spaces instead of "_".
-        """
-
-        conditions = ["ABS(pathways.nes) >= ?"]
-        parameters: list[Any] = [min_abs_enrichment_score]
-
-        if max_adjusted_p_value is not None:
-            # Small margin so a value equal to the limit still passes.
-            conditions.append(f"{SIGNIFICANCE_SQL} <= ?")
-            parameters.append(max_adjusted_p_value + 1e-12)
-
-        if direction == "up":
-            conditions.append("pathways.nes > 0")
-        elif direction == "down":
-            conditions.append("pathways.nes < 0")
-
-        query = name_query.strip().lower()
-        if query:
-            conditions.append(
-                "(instr(lower(pathways.pathway_id), ?) > 0"
-                " OR instr(lower(replace(pathways.pathway_id, '_', ' ')), ?) > 0)"
-            )
-            parameters += [query, query]
-
-        return conditions, parameters
 
     @staticmethod
     def _increase_data_version(conn: sqlite3.Connection, dataset_id: int):

@@ -1,31 +1,9 @@
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, StringConstraints
 
 # Text without spaces at the start or end, and not empty.
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-
-class Filters(BaseModel):
-    collection: str
-    cell_types: list[str] = Field(min_length=2)
-    max_adjusted_p_value: float = Field(0.05, ge=0.001, le=0.25)
-    min_abs_enrichment_score: float = Field(0, ge=0, le=3)
-    direction: Literal["all", "up", "down"] = "all"
-    name_query: str = ""
-
-
-class PathwayFilters(BaseModel):
-    # Every filter is optional: one that is not sent does not restrict anything.
-    max_adjusted_p_value: float | None = Field(None, ge=0.001, le=0.25)
-    min_abs_enrichment_score: float = Field(0, ge=0, le=3)
-    direction: Literal["all", "up", "down"] = "all"
-    name_query: str = ""
-
-
-class CountFilters(PathwayFilters):
-    # Only the files of this collection count.
-    collection: str | None = None
-
 
 class PathwayOut(BaseModel):
     pathway_id: str

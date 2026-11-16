@@ -6,6 +6,8 @@ from typing import Any, Literal, TypedDict
 import pandas as pd
 from fastapi import UploadFile
 
+from src.pathways import Pathway, SignificanceSource
+
 ALLOWED_FILE_EXTENSIONS = (".xlsx", ".xlsm", ".csv", ".tsv", ".txt", ".json")
 
 DEFAULT_COLLECTION = "Colección 1"
@@ -14,22 +16,9 @@ DEFAULT_COLLECTION = "Colección 1"
 SIGNIFICANCE_PRIORITY = ("padj", "qvalue", "pvalue")
 
 FileStatus = Literal["ok", "warning", "error"]
-SignificanceSource = Literal["padj", "qvalue", "pvalue"]
 
 # Maps an internal field (e.g. "nes") to the file column that holds it, or None.
 ColumnMapping = dict[str, str | None]
-
-
-class Pathway(TypedDict):
-    pathway_id: str
-    size: int | None
-    es: float | None
-    nes: float
-    pvalue: float | None
-    padj: float | None
-    qvalue: float | None
-    rank: int | None
-    genes: list[str]
 
 
 class FileMessage(TypedDict):

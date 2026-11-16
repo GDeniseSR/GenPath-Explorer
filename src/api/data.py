@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -13,9 +14,8 @@ from fastapi import (
 )
 from pydantic import WithJsonSchema
 
-from src.api.models import (
+from src.api.models.data_models import (
     AddFilesResponse,
-    CountFilters,
     DatasetDetailResponse,
     DatasetsResponse,
     DatasetUpdateResponse,
@@ -25,7 +25,6 @@ from src.api.models import (
     ImportFields,
     ImportResponse,
     MessageResponse,
-    PathwayFilters,
     Preferences,
     UpdateDataset,
     UpdateFile,
@@ -39,6 +38,7 @@ from src.file_processing import (
     read_file,
     table_to_raw_rows,
 )
+from src.filters import CountFilters, PathwayFilters, passes_filters
 
 router = APIRouter(prefix="", tags=["data"])
 
@@ -83,6 +83,27 @@ def import_files_into_dataset(
         results.append(saved_file)
 
     return results
+
+
+def count_significant_pathways(
+    database: Database,
+    dataset_id: int,
+    filters: CountFilters,
+) -> dict[int, int]:
+    """Pathways that pass the filters, per file id. Files with none are not included.
+
+    Without a collection, every file without errors is used. With one, only the
+    files that count for it (the newest file of each cell type).
+    """
+
+    if filters.collection is None:
+        files = [file for file in database.get_files(dataset_id) if file["status"] != "error"]
+    else:
+        files = database.get_current_files(dataset_id, filters.collection)
+
+    pathways = database.get_pathways([file["file_id"] for file in files])
+
+    return dict(Counter(pathway["file_id"] for pathway in pathways if passes_filters(pathway, filters)))
 
 
 @router.post("/import")
@@ -154,7 +175,7 @@ def get_dataset(
     if dataset is None:
         raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} not found.")
 
-    counts = database.count_significant_pathways(dataset_id, **filters.model_dump())
+    counts = count_significant_pathways(database, dataset_id, filters)
 
     files = database.get_files(dataset_id)
     for file in files:
@@ -215,7 +236,10 @@ def get_file_pathways(
 
     return {
         "file_id": file_id,
-        "pathways": database.get_pathways(file_id, **filters.model_dump()),
+        "pathways": [
+            pathway for pathway in database.get_pathways([file_id])
+            if passes_filters(pathway, filters)
+        ],
     }
 
 
