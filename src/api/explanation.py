@@ -6,7 +6,6 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import SecretStr
 
 from src.api.loading import load_for_request
-from src.api.models.analysis_models import AnalysisFilters
 from src.api.models.explanation_models import (
     ApiKeyRequest,
     ApiKeyStateResponse,
@@ -24,6 +23,7 @@ from src.explanation.llm_providers import (
     is_api_key_set,
 )
 from src.facts import build_facts
+from src.filters import AnalysisFilters
 
 router = APIRouter(prefix="/explanation", tags=["explanation"])
 
@@ -41,8 +41,8 @@ def get_explanation(request: Request, dataset_id: int, filters: AnalysisFilters)
     return ...
 
 
-@router.get("/providers/")
-def get_providers():
+@router.get("/providers")
+def get_providers() -> list[AllowedProvider]:
     return {"providers": list(ALLOWED_PROVIDERS) }
 
 

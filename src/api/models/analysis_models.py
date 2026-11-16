@@ -1,7 +1,8 @@
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from src.analysis import Pattern
 from src.filters import AnalysisFilters, CollectionFilters
+from src.pathways import SignificanceSource
 
 # ------------------------------------------------------------------ requests
 
@@ -66,7 +67,7 @@ class CellTypeOut(BaseModel):
     cell_type: str
     file_id: int
     filename: str | None
-    significance_source: str
+    significance_source: SignificanceSource
     significant_count: int
     rows: list[RowOut]
 
@@ -154,6 +155,9 @@ class RecurringGeneOut(BaseModel):
     pathway_count: int
     appearances: list[GeneAppearanceOut]
 
+class GenesRequest(AnalysisFilters):
+    # Only genes that appear in at least this many cell types. 1 returns all of them.
+    min_cell_types: int = Field(1, ge=1)
 
 class GenesResponse(BaseModel):
     data_version: int

@@ -112,6 +112,7 @@ class SavedFileOut(BaseModel):
 class DatasetFileOut(SavedFileOut):
     # Pathways that pass the filters. Without filters it is pathway_count.
     significant_count: int
+    is_current: bool
 
 
 class ReadErrorFileOut(BaseModel):

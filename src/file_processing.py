@@ -366,7 +366,12 @@ def process_file(
 
     if significance_source == "pvalue":
         information["warnings"].append(
-            make_message("pvalue_not_adjusted", column=column_mapping["pvalue"])
+            make_message(
+                "pvalue_not_adjusted",
+                column=column_mapping["pvalue"],
+                # True if the file has an adjusted column that was not used.
+                has_adjusted=bool(column_mapping.get("padj") or column_mapping.get("qvalue")),
+            )
         )
 
     pathways_by_id: dict[str, Pathway] = {}

@@ -39,10 +39,10 @@ DATASET_SUMMARY_COLUMNS = DATASET_COLUMNS + """,
         WHERE files.dataset_id = datasets.id AND status = 'error') AS error_file_count
 """
 
-# Columns of the pathways table.
+# Columns of the pathways table. Without genes_json
 PATHWAY_COLUMNS = """
     pathways.file_id, pathways.pathway_id, pathways.size, pathways.es, pathways.nes,
-    pathways.pvalue, pathways.padj, pathways.qvalue, pathways.rank, pathways.genes_json
+    pathways.pvalue, pathways.padj, pathways.qvalue, pathways.rank
 """
 
 # Columns of the files table sent to the frontend. The raw rows are left out
@@ -53,6 +53,18 @@ FILE_COLUMNS = """
     status, error_json, warnings_json, headers_json, column_mapping_json,
     significance_source, chosen_significance_source, rows_read, imported_at,
     (SELECT COUNT(*) FROM pathways WHERE pathways.file_id = files.id) AS pathway_count
+"""
+
+# The files that count: for each collection and cell type, the newest one without errors.
+CURRENT_FILE_IDS_SQL = """
+    SELECT file_id FROM (
+        SELECT
+            id AS file_id,
+            ROW_NUMBER() OVER (PARTITION BY collection, cell_type ORDER BY id DESC) AS recency
+        FROM files
+        WHERE dataset_id = ? AND status != 'error'
+    )
+    WHERE recency = 1
 """
 
 DROP_TABLES_SQL = """
@@ -134,8 +146,6 @@ CREATE_TABLES_SQL = """
     );
 
     CREATE INDEX idx_files_dataset ON files(dataset_id);
-    CREATE INDEX idx_pathways_file ON pathways(file_id);
-    CREATE INDEX idx_pathways_id ON pathways(pathway_id);
 """
 
 
@@ -176,6 +186,11 @@ class Database:
         finally:
             conn.close()
 
+    @staticmethod
+    def _run_step(conn: sqlite3.Connection, sql: str, version: int):
+        """One migration step. The SQL and the new version are saved together or not at all."""
+        conn.executescript(f"BEGIN;{sql}PRAGMA user_version = {version};COMMIT;")
+
     def initialize(self):
         """Create the tables, or upgrade them if the database is older."""
 
@@ -183,26 +198,14 @@ class Database:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
 
             if version < 1:
-                # A database without a version is new, or was created before
-                # versions existed, when importing files did not work yet.
-                # In both cases it holds no data, so it is safe to start clean.
-                conn.executescript(
-                    DROP_TABLES_SQL
-                    + CREATE_TABLES_SQL
-                    + "PRAGMA user_version = 1;"
-                )
+                # (keep your existing comment here)
+                self._run_step(conn, DROP_TABLES_SQL + CREATE_TABLES_SQL, 1)
 
             if version < 2:
-                conn.executescript(
-                    CREATE_PREFERENCES_SQL
-                    + "PRAGMA user_version = 2;"
-                )
+                self._run_step(conn, CREATE_PREFERENCES_SQL, 2)
 
             if version < 3:
-                conn.executescript(
-                    ADD_CHOSEN_SIGNIFICANCE_SQL
-                    + f"PRAGMA user_version = {SCHEMA_VERSION};"
-                )
+                self._run_step(conn, ADD_CHOSEN_SIGNIFICANCE_SQL, 3)
 
             # Future upgrades go here, for example:
             # if version < 4:
@@ -317,7 +320,7 @@ class Database:
             return file_id
 
     def get_files(self, dataset_id: int) -> list[dict[str, Any]]:
-        """Files of a dataset, in the order they were added."""
+        """Files of a dataset, in the order they were added. Each has is_current."""
 
         with self.connection() as conn:
             rows = conn.execute(
@@ -325,14 +328,24 @@ class Database:
                 (dataset_id,)
             ).fetchall()
 
-            return [self._file_from_row(row) for row in rows]
+            current_ids = {
+                row["file_id"] for row in conn.execute(CURRENT_FILE_IDS_SQL, (dataset_id,))
+            }
 
-    def get_file(self, file_id: int) -> dict[str, Any] | None:
-        """One file, including its raw rows (needed to read it again)."""
+            files = [self._file_from_row(row) for row in rows]
+            for file in files:
+                file["is_current"] = file["file_id"] in current_ids
+
+            return files
+
+    def get_file(self, file_id: int, include_raw_rows: bool = True) -> dict[str, Any] | None:
+        """One file. The raw rows (needed to read it again) are only loaded if asked."""
+
+        raw_column = ", raw_rows_json" if include_raw_rows else ""
 
         with self.connection() as conn:
             row = conn.execute(
-                f"SELECT {FILE_COLUMNS}, raw_rows_json FROM files WHERE id = ?",
+                f"SELECT {FILE_COLUMNS}{raw_column} FROM files WHERE id = ?",
                 (file_id,)
             ).fetchone()
 
@@ -341,24 +354,19 @@ class Database:
     def get_current_files(self, dataset_id: int, collection: str) -> list[dict[str, Any]]:
         """The files that count for a collection, used by the counts and the analysis.
 
-        Files with errors are left out. If two files have the same cell type,
-        only the most recent one counts (the one with the highest id).
+        Files with errors are left out. If two files have the same cell type and
+        collection, only the most recent one counts (the one with the highest id).
         """
 
         with self.connection() as conn:
             rows = conn.execute(
-                """
-                SELECT file_id, cell_type, filename, significance_source FROM (
-                    SELECT
-                        id AS file_id, cell_type, filename, significance_source,
-                        ROW_NUMBER() OVER (PARTITION BY cell_type ORDER BY id DESC) AS recency
-                    FROM files
-                    WHERE dataset_id = ? AND collection = ? AND status != 'error'
-                )
-                WHERE recency = 1
-                ORDER BY file_id
+                f"""
+                SELECT id AS file_id, cell_type, filename, significance_source
+                FROM files
+                WHERE collection = ? AND id IN ({CURRENT_FILE_IDS_SQL})
+                ORDER BY id
                 """,
-                (dataset_id, collection)
+                (collection, dataset_id)
             ).fetchall()
 
             return [dict(row) for row in rows]
@@ -476,18 +484,20 @@ class Database:
 
     # ---------------------------------------------------------------- pathways
 
-    def get_pathways(self, file_ids: list[int]) -> list[StoredPathway]:
+    def get_pathways(self, file_ids: list[int], include_genes: bool = True) -> list[StoredPathway]:
         """The pathways of the given files.
 
         Each pathway also has the cell_type and significance_source of its file.
+        Without genes, "genes" is an empty list (enough for counting and filtering).
         """
 
         placeholders = ", ".join("?" * len(file_ids))
+        genes_column = ", pathways.genes_json" if include_genes else ""
 
         with self.connection() as conn:
             rows = conn.execute(
                 f"""
-                SELECT {PATHWAY_COLUMNS}, files.cell_type, files.significance_source
+                SELECT {PATHWAY_COLUMNS}{genes_column}, files.cell_type, files.significance_source
                 FROM pathways
                 JOIN files ON files.id = pathways.file_id
                 WHERE pathways.file_id IN ({placeholders})
@@ -500,7 +510,8 @@ class Database:
 
             for row in rows:
                 pathway = dict(row)
-                pathway["genes"] = json.loads(pathway.pop("genes_json"))
+                genes_json = pathway.pop("genes_json", None)
+                pathway["genes"] = json.loads(genes_json) if genes_json else []
                 results.append(pathway)
 
             return results

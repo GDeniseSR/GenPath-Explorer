@@ -5,6 +5,7 @@ only place that decides what it contains and how the numbers are rounded.
 """
 
 import math
+from collections import Counter
 from typing import Any
 
 from src.analysis import (
@@ -17,8 +18,13 @@ from src.analysis import (
 )
 from src.filters import AnalysisFilters
 
-# A gene is only a fact if it appears in at least this many cell types.
-MIN_CELL_TYPES_FOR_GENE = 2
+# A gene is only a fact if, in at least one cell type, it is in this many significant pathways.
+MIN_PATHWAYS_IN_CELL_TYPE = 2
+
+
+def is_relevant_gene(gene: dict[str, Any]) -> bool:
+    pathways_per_cell_type = Counter(appearance["cell_type"] for appearance in gene["appearances"])
+    return max(pathways_per_cell_type.values()) >= MIN_PATHWAYS_IN_CELL_TYPE
 
 
 def round_nes(value: float) -> float:
@@ -102,7 +108,7 @@ def recurring_gene_facts(cell_types: list[CellType]) -> list[dict[str, Any]]:
             "pathways": sorted({appearance["pathway_id"] for appearance in gene["appearances"]}),
         }
         for gene in find_recurring_genes(cell_types)
-        if gene["cell_type_count"] >= MIN_CELL_TYPES_FOR_GENE
+        if is_relevant_gene(gene)
     ]
 
 

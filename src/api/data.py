@@ -1,3 +1,4 @@
+import logging
 from collections import Counter
 from datetime import datetime
 from typing import Annotated, Any
@@ -40,8 +41,9 @@ from src.file_processing import (
 )
 from src.filters import CountFilters, PathwayFilters, passes_filters
 
-router = APIRouter(prefix="", tags=["data"])
+router = APIRouter(tags=["data"])
 
+logger = logging.getLogger(__name__)
 
 BinaryUploadFile = Annotated[
     UploadFile,
@@ -66,7 +68,10 @@ def import_files_into_dataset(
 
         try:
             table = read_file(file)
+            information = process_file(file_name, table)
+            file_id = database.save_file(dataset_id, file_name, information, table_to_raw_rows(table))
         except Exception as exc:
+            logger.exception("Could not import %s", file_name)
             results.append({
                 "file_id": None,
                 "filename": file_name,
@@ -75,12 +80,7 @@ def import_files_into_dataset(
             })
             continue
 
-        information = process_file(file_name, table)
-        file_id = database.save_file(dataset_id, file_name, information, table_to_raw_rows(table))
-
-        saved_file = database.get_file(file_id)
-        saved_file.pop("raw_rows")
-        results.append(saved_file)
+        results.append(database.get_file(file_id, include_raw_rows=False))
 
     return results
 
@@ -97,11 +97,11 @@ def count_significant_pathways(
     """
 
     if filters.collection is None:
-        files = [file for file in database.get_files(dataset_id) if file["status"] != "error"]
+        files = [file for file in database.get_files(dataset_id) if file["is_current"]]
     else:
         files = database.get_current_files(dataset_id, filters.collection)
 
-    pathways = database.get_pathways([file["file_id"] for file in files])
+    pathways = database.get_pathways([file["file_id"] for file in files], include_genes=False)
 
     return dict(Counter(pathway["file_id"] for pathway in pathways if passes_filters(pathway, filters)))
 
@@ -231,7 +231,7 @@ def get_file_pathways(
 
     database: Database = request.app.state.context.database
 
-    if database.get_file(file_id) is None:
+    if database.get_file(file_id, include_raw_rows=False) is None:
         raise HTTPException(status_code=404, detail=f"File {file_id} not found.")
 
     return {
@@ -294,15 +294,14 @@ def update_file(request: Request, file_id: int, data: UpdateFile) -> FileUpdateR
         database.update_file_processing(file_id, information, chosen_source)
 
     if data.cell_type is not None or data.collection is not None:
-        current = database.get_file(file_id)
+        current = database.get_file(file_id, include_raw_rows=False)
         database.update_file(
             file_id,
             data.cell_type if data.cell_type is not None else current["cell_type"],
             data.collection if data.collection is not None else current["collection"],
         )
 
-    updated_file = database.get_file(file_id)
-    updated_file.pop("raw_rows")
+    updated_file = database.get_file(file_id, include_raw_rows=False)
 
     return {
         "file": updated_file,
@@ -314,7 +313,7 @@ def update_file(request: Request, file_id: int, data: UpdateFile) -> FileUpdateR
 def remove_file(request: Request, file_id: int) -> DeleteFileResponse:
     database: Database = request.app.state.context.database
 
-    file = database.get_file(file_id)
+    file = database.get_file(file_id, include_raw_rows=False)
     if file is None:
         raise HTTPException(status_code=404, detail=f"File {file_id} not found.")
 

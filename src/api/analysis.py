@@ -17,6 +17,7 @@ from src.analysis import (
 from src.api.loading import load_for_request
 from src.api.models.analysis_models import (
     AnalysisResponse,
+    GenesRequest,
     GenesResponse,
     PairRequest,
     PairResponse,
@@ -25,7 +26,7 @@ from src.api.models.analysis_models import (
 )
 from src.filters import AnalysisFilters
 
-router = APIRouter(prefix="", tags=["analysis"])
+router = APIRouter(tags=["analysis"])
 
 
 def shared_pathways(cell_a: CellType, cell_b: CellType, pathway_ids: list[str]) -> list[dict[str, Any]]:
@@ -122,11 +123,16 @@ def get_pathway(request: Request, dataset_id: int, data: PathwayRequest) -> Path
 
 
 @router.post("/dataset/{dataset_id}/analysis/genes")
-def get_recurring_genes(request: Request, dataset_id: int, filters: AnalysisFilters) -> GenesResponse:
+def get_recurring_genes(request: Request, dataset_id: int, data: GenesRequest) -> GenesResponse:
     """Genes of the significant pathways, by number of cell types and pathways."""
 
     data_version, cell_types = load_for_request(
-        request, dataset_id, filters.collection, filters.cell_types, filters
+        request, dataset_id, data.collection, data.cell_types, filters=data
     )
 
-    return {"data_version": data_version, "genes": find_recurring_genes(cell_types)}
+    genes = [
+        gene for gene in find_recurring_genes(cell_types)
+        if gene["cell_type_count"] >= data.min_cell_types
+    ]
+
+    return {"data_version": data_version, "genes": genes}

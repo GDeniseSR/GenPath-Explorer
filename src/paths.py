@@ -11,8 +11,6 @@ APP_DIR = (
     else BUNDLE_DIR
 )
 
-# Current single-file prototype vs. future multi-file / React build folder.
-INDEX_HTML_PATH = BUNDLE_DIR / "index.html"
 FRONTEND_DIR = BUNDLE_DIR / "frontend"
 
 BUNDLED_SAMPLES_DIR = BUNDLE_DIR / "samples"
