@@ -254,6 +254,33 @@ def overlap_between_cell_types(significant: list[tuple[str, AnalysisRow]]) -> li
     ]
 
 
+def find_gene_appearances(cell_types: list[CellType], gene: str) -> list[dict[str, Any]]:
+    """Every pathway in the cell types where `gene` is in the core enrichment.
+
+    Includes both significant and non-significant rows. Ordered with
+    significant rows first, then by significance (smallest first), then
+    pathway id and cell type.
+    """
+
+    appearances = [
+        {
+            "pathway_id": pathway_id,
+            "cell_type": cell_type.name,
+            "nes": row["nes"],
+            "significance": row["significance"],
+            "significant": row["significant"],
+        }
+        for cell_type in cell_types
+        for pathway_id, row in cell_type.rows.items()
+        if gene in row["genes"]
+    ]
+
+    appearances.sort(
+        key=lambda a: (not a["significant"], a["significance"], a["pathway_id"], a["cell_type"])
+    )
+
+    return appearances
+
 def find_recurring_genes(cell_types: list[CellType]) -> list[dict[str, Any]]:
     """Genes of the core enrichment of the significant pathways.
 

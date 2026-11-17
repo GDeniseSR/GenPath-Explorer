@@ -9,23 +9,6 @@ from src.filters import PathwayFilters
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
-class PathwayOut(BaseModel):
-    pathway_id: str
-    size: int | None
-    es: float | None
-    nes: float
-    pvalue: float | None
-    padj: float | None
-    qvalue: float | None
-    rank: int | None
-    genes: list[str]
-
-
-class FilePathwaysResponse(BaseModel):
-    file_id: int
-    pathways: list[PathwayOut]
-
-
 class ImportFields(BaseModel):
     # If no name is sent, the server uses the current date and time.
     dataset_name: str = ""

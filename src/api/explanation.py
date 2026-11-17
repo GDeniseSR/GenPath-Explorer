@@ -23,7 +23,7 @@ from src.explanation.llm_providers import (
     is_api_key_set,
 )
 from src.facts import build_facts
-from src.filters import AnalysisFilters
+from src.filters import ComparisonFilters
 
 router = APIRouter(prefix="/explanation", tags=["explanation"])
 
@@ -98,7 +98,7 @@ def random_verification() -> dict:
     }
 
 @router.post("/{dataset_id}")
-def get_explanation(request: Request, dataset_id: int, filters: AnalysisFilters, refresh:bool = True) -> ExplanationResponse:
+def get_explanation(request: Request, dataset_id: int, filters: ComparisonFilters, refresh:bool = True) -> ExplanationResponse:
     """Dummy for now: the facts are real, the text is a fixed example and nothing is verified."""
 
     data_version, cell_types = load_for_request(

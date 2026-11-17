@@ -29,7 +29,7 @@ class CollectionFilters(PathwayFilters):
 
 
 class AnalysisFilters(CollectionFilters):
-    cell_types: list[str] = Field(min_length=2)
+    cell_types: list[str] = Field(min_length=1)
 
     @field_validator("cell_types")
     @classmethod
@@ -37,6 +37,10 @@ class AnalysisFilters(CollectionFilters):
         if len(set(cell_types)) != len(cell_types):
             raise ValueError("Cell types must not be repeated.")
         return cell_types
+
+
+class ComparisonFilters(AnalysisFilters):
+    cell_types: list[str] = Field(min_length=2)
 
 
 def matches_name(pathway_id: str, name_query: str) -> bool:

@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field, model_validator
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from src.analysis import Pattern
 from src.filters import AnalysisFilters, CollectionFilters
@@ -162,3 +164,21 @@ class GenesRequest(AnalysisFilters):
 class GenesResponse(BaseModel):
     data_version: int
     genes: list[RecurringGeneOut]
+
+
+class GeneAppearancesRequest(AnalysisFilters):
+    # The name query is ignored: the gene is chosen directly.
+    gene: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class GeneDetailAppearanceOut(GeneAppearanceOut):
+    significance: float
+    significant: bool
+
+
+class GeneAppearancesResponse(BaseModel):
+    data_version: int
+    gene: str
+    cell_type_count: int
+    pathway_count: int
+    appearances: list[GeneDetailAppearanceOut]

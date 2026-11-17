@@ -21,7 +21,6 @@ from src.api.models.data_models import (
     DatasetsResponse,
     DatasetUpdateResponse,
     DeleteFileResponse,
-    FilePathwaysResponse,
     FileUpdateResponse,
     FilterPresetsResponse,
     ImportFields,
@@ -221,28 +220,6 @@ def clear_datasets(request: Request) -> MessageResponse:
     database: Database = request.app.state.context.database
     deleted = database.delete_datasets()
     return {"message": f"Deleted {deleted} dataset(s)."}
-
-
-@router.get("/file/{file_id}/pathways")
-def get_file_pathways(
-    request: Request,
-    file_id: int,
-    filters: Annotated[PathwayFilters, Query()],
-) -> FilePathwaysResponse:
-    """The pathways of a file. Only the ones that pass the filters sent."""
-
-    database: Database = request.app.state.context.database
-
-    if database.get_file(file_id, include_raw_rows=False) is None:
-        raise HTTPException(status_code=404, detail=f"File {file_id} not found.")
-
-    return {
-        "file_id": file_id,
-        "pathways": [
-            pathway for pathway in database.get_pathways([file_id])
-            if passes_filters(pathway, filters)
-        ],
-    }
 
 
 @router.put("/file/{file_id}")

@@ -8,6 +8,7 @@ from src.analysis import (
     common_genes,
     compare_all_pairs,
     compare_pair,
+    find_gene_appearances,
     find_patterns,
     find_recurring_genes,
     overlap_between_cell_types,
@@ -17,6 +18,8 @@ from src.analysis import (
 from src.api.loading import load_for_request
 from src.api.models.analysis_models import (
     AnalysisResponse,
+    GeneAppearancesRequest,
+    GeneAppearancesResponse,
     GenesRequest,
     GenesResponse,
     PairRequest,
@@ -119,6 +122,32 @@ def get_pathway(request: Request, dataset_id: int, data: PathwayRequest) -> Path
         ],
         "common_genes": common_genes([row for _, row in significant]),
         "pair_overlaps": overlap_between_cell_types(significant),
+    }
+
+@router.post("/dataset/{dataset_id}/analysis/gene-appearances")
+def get_gene_appearances(request: Request, dataset_id: int, data: GeneAppearancesRequest) -> GeneAppearancesResponse:
+    """One gene in every selected cell type, across significant and non-significant pathways."""
+
+    # The name query would hide non-matching pathways where the gene also appears.
+    data_version, cell_types = load_for_request(
+        request, dataset_id, data.collection, data.cell_types,
+        data.model_copy(update={"name_query": ""})
+    )
+
+    appearances = find_gene_appearances(cell_types, data.gene)
+
+    if not appearances:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Gene '{data.gene}' not found in the selected cell types."
+        )
+
+    return {
+        "data_version": data_version,
+        "gene": data.gene,
+        "cell_type_count": len({a["cell_type"] for a in appearances}),
+        "pathway_count": len({a["pathway_id"] for a in appearances}),
+        "appearances": appearances,
     }
 
 
