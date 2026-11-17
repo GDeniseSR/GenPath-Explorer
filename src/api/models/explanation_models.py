@@ -1,8 +1,11 @@
+from typing import Any, Literal
+
 from pydantic import BaseModel, Field, SecretStr, model_validator
 
 from src.explanation.config import MAX_CORRECTIONS
 from src.explanation.llm_providers import AllowedProvider
 
+# ------------------------------------------------------------------ API keys
 
 class ApiKeyRequest(BaseModel):
     api_key: SecretStr = Field(min_length=1)
@@ -13,16 +16,20 @@ class ApiKeyStateResponse(BaseModel):
     has_api_key: bool
 
 
+# ------------------------------------------------------------------- models
+
 class ModelInfoOut(BaseModel):
     id: str
     name: str
     advanced: bool
 
-    
+
 class AvailableModelsResponse(BaseModel):
     provider: AllowedProvider
     models: list[ModelInfoOut]
 
+
+# ----------------------------------------------------------------- settings
 
 class ModelChoice(BaseModel):
     provider: AllowedProvider
@@ -30,11 +37,15 @@ class ModelChoice(BaseModel):
 
 
 class ExplanationSettings(BaseModel):
-    """The models that write and judge the explanations. Nothing is chosen until the user picks."""
+    """The models that write and judge the explanations."""
 
-    generator: ModelChoice | None = None
-    judge: ModelChoice | None = None
-    use_judge: bool = False
+    generator: ModelChoice | None = Field(
+        default_factory=lambda: ModelChoice(provider="gemini", model_id="gemini-flash-latest")
+    )
+    judge: ModelChoice | None = Field(
+        default_factory=lambda: ModelChoice(provider="gemini", model_id="gemini-flash-lite-latest")
+    )
+    use_judge: bool = True
     max_corrections: int = Field(MAX_CORRECTIONS, ge=0, le=MAX_CORRECTIONS)
 
     @model_validator(mode="after")
@@ -42,3 +53,41 @@ class ExplanationSettings(BaseModel):
         if self.use_judge and self.judge is None:
             raise ValueError("Choose a judge model or turn the judge off.")
         return self
+
+
+# ------------------------------------------------------------------- result
+
+ErrorSeverity = Literal["critical", "serious", "minor"]
+
+# Who found the error. The first four are deterministic, the last three come from the judge.
+ErrorCheck = Literal[
+    "unknown_gene",
+    "unknown_pathway",
+    "unknown_number",
+    "omission",
+    "groundedness",
+    "consistency",
+    "completeness",
+]
+
+
+class ExplanationError(BaseModel):
+    severity: ErrorSeverity
+    check: ErrorCheck
+    message: str
+    excerpt: str | None  # The part of the text where it was found. None for omissions.
+
+
+class Verification(BaseModel):
+    # False if critical or serious errors remain after the corrections: needs manual review.
+    verified: bool
+    judge_used: bool
+    corrections_used: int
+    errors: list[ExplanationError]  # The errors of the final text, minor ones included.
+
+
+class ExplanationResponse(BaseModel):
+    data_version: int
+    text: str
+    verification: Verification
+    facts: dict[str, Any]  # What the model was allowed to use.
