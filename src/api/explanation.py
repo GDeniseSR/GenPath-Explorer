@@ -9,6 +9,7 @@ from src.api.models.explanation_models import (
     ApiKeyRequest,
     ApiKeyStateResponse,
     AvailableModelsResponse,
+    CancelExplanationResponse,
     ExplanationResponse,
     ExplanationSettings,
 )
@@ -96,8 +97,8 @@ def random_verification() -> dict:
         "errors": errors,
     }
 
-@router.post("")
-def get_explanation(request: Request, dataset_id: int, filters: AnalysisFilters) -> ExplanationResponse:
+@router.post("/{dataset_id}")
+def get_explanation(request: Request, dataset_id: int, filters: AnalysisFilters, refresh:bool = True) -> ExplanationResponse:
     """Dummy for now: the facts are real, the text is a fixed example and nothing is verified."""
 
     data_version, cell_types = load_for_request(
@@ -109,6 +110,15 @@ def get_explanation(request: Request, dataset_id: int, filters: AnalysisFilters)
         "text": DUMMY_EXPLANATION,
         "verification": random_verification(),
         "facts": build_facts(filters, cell_types),
+    }
+
+
+@router.post("/{dataset_id}/cancel")
+def cancel_explanation(dataset_id: int) -> CancelExplanationResponse:
+    """Placeholder endpoint for cancelling an explanation."""
+    return {
+        "dataset_id": dataset_id,
+        "status": "cancellation_requested",
     }
 
 

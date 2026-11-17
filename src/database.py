@@ -4,20 +4,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from platformdirs import user_data_path
-
-from src.config import APP_NAME
 from src.file_processing import FileInformation
+from src.paths import APP_DATA_DIR
 from src.pathways import Pathway, SignificanceSource, StoredPathway
 
-DB_PATH = (
-    user_data_path(
-        appname=APP_NAME,
-        appauthor=False,
-        ensure_exists=True
-    )
-    / "genpath_explorer.sqlite3"
-)
+DB_PATH = APP_DATA_DIR / "genpath_explorer.sqlite3"
 
 # Increase this number every time the tables change and add a step to
 # Database.initialize() that upgrades databases from the previous version.

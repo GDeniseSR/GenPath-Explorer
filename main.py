@@ -7,7 +7,7 @@ import webview
 from src.app import create_app
 from src.app_context import AppContext
 from src.database import Database
-from src.paths import get_sample_dirs
+from src.paths import APP_DATA_DIR, get_sample_dirs
 from src.samples import seed_sample_folders
 
 
@@ -47,7 +47,7 @@ def main():
             "GenPath Explorer",
             "http://127.0.0.1:8000"
         )
-        webview.start()
+        webview.start(private_mode=False, storage_path=str(APP_DATA_DIR/"pywebview"))
 
     finally:
         server.should_exit = True

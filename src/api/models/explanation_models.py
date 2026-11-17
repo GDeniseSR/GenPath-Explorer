@@ -91,3 +91,8 @@ class ExplanationResponse(BaseModel):
     text: str
     verification: Verification
     facts: dict[str, Any]  # What the model was allowed to use.
+
+
+class CancelExplanationResponse(BaseModel):
+    dataset_id: int
+    status: Literal["cancellation_requested"]

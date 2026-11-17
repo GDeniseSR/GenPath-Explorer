@@ -1,6 +1,16 @@
 import sys
 from pathlib import Path
 
+from platformdirs import user_data_path
+
+from src.config import APP_NAME
+
+APP_DATA_DIR = user_data_path(
+        appname=APP_NAME,
+        appauthor=False,
+        ensure_exists=True
+    )
+
 # Bundled read-only files (PyInstaller extracts these into sys._MEIPASS).
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 
