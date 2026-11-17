@@ -1,6 +1,9 @@
 from typing import Annotated, Any, Literal
 
+from fastapi import Path
 from pydantic import BaseModel, StringConstraints
+
+from src.filters import PathwayFilters
 
 # Text without spaces at the start or end, and not empty.
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -68,6 +71,15 @@ class Preferences(BaseModel):
     pin_first_column: bool = True
     hidden_columns: list[str] = []
     last_dataset_id: int | None = None
+
+
+# Name of a filter preset. Used in the URL, so it cannot contain "/".
+PresetName = Annotated[str, Path(min_length=1, max_length=60)]
+
+
+class FilterPresetsResponse(BaseModel):
+    # Only the filters that are not specific to a dataset.
+    presets: dict[str, PathwayFilters]
 
 
 class FileMessageOut(BaseModel):

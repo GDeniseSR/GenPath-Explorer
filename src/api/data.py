@@ -23,10 +23,12 @@ from src.api.models.data_models import (
     DeleteFileResponse,
     FilePathwaysResponse,
     FileUpdateResponse,
+    FilterPresetsResponse,
     ImportFields,
     ImportResponse,
     MessageResponse,
     Preferences,
+    PresetName,
     UpdateDataset,
     UpdateFile,
 )
@@ -335,6 +337,38 @@ def update_preferences(request: Request, data: Preferences) -> Preferences:
     database: Database = request.app.state.context.database
     database.update_preferences(data.model_dump(exclude_unset=True))
     return Preferences(**database.get_preferences())
+
+
+FILTER_PRESET_PREFIX = "filter_preset:"
+
+@router.get("/filter-presets")
+def get_filter_presets(request: Request) -> FilterPresetsResponse:
+    database: Database = request.app.state.context.database
+    saved = database.get_preferences_by_prefix(FILTER_PRESET_PREFIX)
+    return {"presets": dict(sorted(saved.items(), key=lambda item: item[0].casefold()))}
+
+
+@router.put("/filter-presets/{name}")
+def save_filter_preset(request: Request, name: PresetName, filters: PathwayFilters) -> PathwayFilters:
+    """Create or overwrite a preset. Only the filters that are not specific to a dataset."""
+
+    name = name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="The preset name cannot be empty.")
+
+    database: Database = request.app.state.context.database
+    database.update_preferences({FILTER_PRESET_PREFIX + name: filters.model_dump()})
+    return filters
+
+
+@router.delete("/filter-presets/{name}")
+def delete_filter_preset(request: Request, name: PresetName) -> MessageResponse:
+    database: Database = request.app.state.context.database
+
+    if not database.delete_preference(FILTER_PRESET_PREFIX + name.strip()):
+        raise HTTPException(status_code=404, detail=f"Preset '{name}' not found.")
+
+    return {"message": "Preset deleted."}
 
 
 TEMPLATE_CSV = (

@@ -538,6 +538,33 @@ class Database:
                 [(key, json.dumps(value)) for key, value in values.items()]
             )
 
+    def get_preference(self, key: str) -> Any | None:
+        """One saved preference, or None if it was never saved."""
+
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT value_json FROM preferences WHERE key = ?",
+                (key,)
+            ).fetchone()
+
+            return json.loads(row["value_json"]) if row else None
+
+    def get_preferences_by_prefix(self, prefix: str) -> dict[str, Any]:
+        """The saved preferences whose key starts with prefix. The prefix is removed from the keys."""
+
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT key, value_json FROM preferences WHERE substr(key, 1, ?) = ?",
+                (len(prefix), prefix)
+            ).fetchall()
+
+            return {row["key"].removeprefix(prefix): json.loads(row["value_json"]) for row in rows}
+
+    def delete_preference(self, key: str) -> bool:
+        with self.connection() as conn:
+            cursor = conn.execute("DELETE FROM preferences WHERE key = ?", (key,))
+            return cursor.rowcount > 0
+
     # ---------------------------------------------------------- seeded folders
 
     def get_seeded_folders(self) -> set[str]:

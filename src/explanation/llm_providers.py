@@ -2,6 +2,7 @@
 import json
 import re
 from typing import Literal, get_args
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -144,3 +145,39 @@ def get_groq_models(api_key: SecretStr) -> list[dict]:
         for mid, label in GROQ_ALLOWED_MODELS.items()
         if mid in available
     ]
+
+
+def get_models(
+    provider: AllowedProvider,
+    cache: dict[str, list[dict]],
+    refresh: bool = False,
+) -> list[dict]:
+    """The models of a provider. Uses the cache unless refresh is True. A failed fetch is not cached."""
+
+    if not refresh and provider in cache:
+        return cache[provider]
+
+    api_key = get_api_key(provider)
+
+    try:
+        match provider:
+            case "gemini":
+                models = get_gemini_models(api_key)
+
+            case "groq":
+                models = get_groq_models(api_key)
+
+    except HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Provider API error: {exc.code}",
+        )
+
+    except (URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Could not contact provider API",
+        ) from exc
+
+    cache[provider] = models
+    return models
