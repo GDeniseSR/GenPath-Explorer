@@ -12,7 +12,7 @@ class ProvidersResponse(BaseModel):
 # ------------------------------------------------------------------ API keys
 
 class ApiKeyRequest(BaseModel):
-    api_key: SecretStr = Field(min_length=1)
+    api_key: SecretStr
 
 
 class ApiKeyStateResponse(BaseModel):

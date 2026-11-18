@@ -168,15 +168,20 @@ def get_models(
                 models = get_groq_models(api_key)
 
     except HTTPError as exc:
+        if exc.code in (400, 401, 403):
+            raise HTTPException(
+                status_code=400, detail=f"{provider} rejected the API key."
+            ) from exc
         raise HTTPException(
-            status_code=502,
-            detail=f"Provider API error: {exc.code}",
-        )
+            status_code=502, detail=f"Provider API error: {exc.code}"
+        ) from exc
 
     except (URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(status_code=502, detail="Could not contact provider API") from exc
+
+    except (ValueError, KeyError) as exc:  # bad JSON or unexpected shape
         raise HTTPException(
-            status_code=502,
-            detail="Could not contact provider API",
+            status_code=502, detail="Unexpected response from provider API"
         ) from exc
 
     cache[provider] = models

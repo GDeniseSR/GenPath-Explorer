@@ -68,6 +68,9 @@ def is_significant(pathway: StoredPathway, filters: PathwayFilters) -> bool:
 
     nes = pathway["nes"]
 
+    if nes == 0:
+        return False
+
     if abs(nes) < filters.min_abs_enrichment_score:
         return False
 

@@ -99,7 +99,7 @@ def random_verification() -> dict:
     }
 
 @router.post("/{dataset_id}")
-def get_explanation(request: Request, dataset_id: int, filters: ComparisonFilters, refresh:bool = True) -> ExplanationResponse:
+def get_explanation(request: Request, dataset_id: int, filters: ComparisonFilters, refresh: bool = True) -> ExplanationResponse:
     """Dummy for now: the facts are real, the text is a fixed example and nothing is verified."""
 
     data_version, cell_types = load_for_request(
@@ -199,8 +199,11 @@ def update_settings(request: Request, settings: ExplanationSettings) -> Explanat
 
     context: AppContext = request.app.state.context
 
+    saved_raw = context.database.get_preference(SETTINGS_KEY)
+    saved = ExplanationSettings.model_validate(saved_raw) if saved_raw else ExplanationSettings()
+
     for role, choice in (("generator", settings.generator), ("judge", settings.judge)):
-        if choice is None:
+        if choice is None or choice == getattr(saved, role):
             continue
 
         models = get_models(choice.provider, context.models_cache)

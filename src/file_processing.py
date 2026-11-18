@@ -307,6 +307,13 @@ def pick_significance_source(
     return None
 
 
+def infer_collection(file_name: str, pathway_ids: list[str]) -> str:
+    collection = detect_collection(pathway_ids)
+    if collection == DEFAULT_COLLECTION:
+        collection = detect_collection_from_file_name(file_name)
+    return collection
+
+
 def process_file(
     file_name: str,
     file_df: pd.DataFrame,
@@ -340,6 +347,14 @@ def process_file(
         "rows_read": len(rows),
         "pathways": [],
     }
+
+    id_column = column_mapping.get("pathway_id")
+    pathway_ids = (
+        [text for text in (parse_text(row.get(id_column)) for row in rows) if text]
+        if id_column else []
+    )
+    information["collection"] = infer_collection(file_name, pathway_ids)
+
 
     if not rows:
         information["error"] = make_message("empty_file")
@@ -422,13 +437,8 @@ def process_file(
     if not any(pathway["genes"] for pathway in pathways):
         information["warnings"].append(make_message("no_genes"))
 
-    collection = detect_collection([pathway["pathway_id"] for pathway in pathways])
-
-    if collection == DEFAULT_COLLECTION:
-        collection = detect_collection_from_file_name(file_name)
 
     information["pathways"] = pathways
-    information["collection"] = collection
     information["status"] = "warning" if information["warnings"] else "ok"
 
     return information

@@ -93,8 +93,10 @@ def count_significant_pathways(
 ) -> dict[int, int]:
     """Pathways that pass the filters, per file id. Files with none are not included.
 
-    Without a collection, every file without errors is used. With one, only the
-    files that count for it (the newest file of each cell type).
+    Only current files count: the newest file without errors of each cell type and
+    collection. Without a collection, the current files of every collection are used;
+    with one, only those of that collection. Replaced files and files with errors
+    are never counted, so they always get 0.
     """
 
     if filters.collection is None:

@@ -421,7 +421,7 @@ class Database:
             if current is None:
                 return False
 
-            if current["collection_edited"]:
+            if current["collection_edited"] or information["status"] == "error":
                 collection = current["collection"]
             else:
                 collection = information["collection"]

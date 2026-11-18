@@ -30,4 +30,15 @@ class GeneAnnotations:
             self._load()
         key = symbol.strip().upper()
         official = self._symbol_by_upper.get(key) or self._prev_symbol_map.get(key)
-        return self._genes.get(official) if official else None
+        entry = self._genes.get(official) if official else None
+        if entry is None:
+            return None
+
+        return {
+            **entry,
+            "symbol": official,
+            "aliases": entry.get("aliases") or [],
+            "prev_symbols": entry.get("prev_symbols") or [],
+            "entrez_id": None if entry.get("entrez_id") is None else str(entry["entrez_id"]),
+            "ensembl_id": None if entry.get("ensembl_id") is None else str(entry["ensembl_id"]),
+        }
