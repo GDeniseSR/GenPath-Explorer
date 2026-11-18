@@ -10,7 +10,7 @@ P_VALUE_MARGIN = 1e-12
 
 class PathwayFilters(BaseModel):
     # Every filter is optional: one that is not sent does not restrict anything.
-    max_adjusted_p_value: float | None = Field(None, ge=0.001, le=0.25)
+    max_significance_value: float | None = Field(None, ge=0.001, le=0.25)
     min_abs_enrichment_score: float = Field(0, ge=0, le=3)
     direction: Literal["all", "up", "down"] = "all"
     name_query: str = ""
@@ -25,7 +25,7 @@ class CollectionFilters(PathwayFilters):
     collection: str
 
     # The analysis always has a limit, 0.05 unless the page sends another one.
-    max_adjusted_p_value: float = Field(0.05, ge=0.001, le=0.25)
+    max_significance_value: float | None = Field(0.05, ge=0.001, le=0.25)
 
 
 class AnalysisFilters(CollectionFilters):
@@ -74,10 +74,10 @@ def is_significant(pathway: StoredPathway, filters: PathwayFilters) -> bool:
     if (filters.direction == "up" and nes <= 0) or (filters.direction == "down" and nes >= 0):
         return False
 
-    if filters.max_adjusted_p_value is None:
+    if filters.max_significance_value is None:
         return True
 
-    return get_significance(pathway) <= filters.max_adjusted_p_value + P_VALUE_MARGIN
+    return get_significance(pathway) <= filters.max_significance_value + P_VALUE_MARGIN
 
 
 def passes_filters(pathway: StoredPathway, filters: PathwayFilters) -> bool:

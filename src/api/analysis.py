@@ -27,6 +27,7 @@ from src.api.models.analysis_models import (
     PathwayRequest,
     PathwayResponse,
 )
+from src.app_context import AppContext
 from src.filters import AnalysisFilters
 
 router = APIRouter(tags=["analysis"])
@@ -124,6 +125,7 @@ def get_pathway(request: Request, dataset_id: int, data: PathwayRequest) -> Path
         "pair_overlaps": overlap_between_cell_types(significant),
     }
 
+
 @router.post("/dataset/{dataset_id}/analysis/gene-appearances")
 def get_gene_appearances(request: Request, dataset_id: int, data: GeneAppearancesRequest) -> GeneAppearancesResponse:
     """One gene in every selected cell type, across significant and non-significant pathways."""
@@ -142,9 +144,12 @@ def get_gene_appearances(request: Request, dataset_id: int, data: GeneAppearance
             detail=f"Gene '{data.gene}' not found in the selected cell types."
         )
 
+    context: AppContext = request.app.state.context
+
     return {
         "data_version": data_version,
         "gene": data.gene,
+        "annotation": context.gene_annotations.get(data.gene),
         "cell_type_count": len({a["cell_type"] for a in appearances}),
         "pathway_count": len({a["pathway_id"] for a in appearances}),
         "appearances": appearances,

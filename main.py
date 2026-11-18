@@ -7,6 +7,7 @@ import webview
 from src.app import create_app
 from src.app_context import AppContext
 from src.database import Database
+from src.gene_annotations import GeneAnnotations
 from src.paths import APP_DATA_DIR, get_sample_dirs
 from src.samples import seed_sample_folders
 
@@ -14,7 +15,9 @@ from src.samples import seed_sample_folders
 def main():
     database = Database()
     seed_sample_folders(database, get_sample_dirs())
-    context = AppContext(database)
+
+    gene_annotations = GeneAnnotations()
+    context = AppContext(database, gene_annotations)
 
     app = create_app(context)
 

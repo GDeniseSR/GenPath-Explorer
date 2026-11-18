@@ -12,6 +12,7 @@ from src.api.models.explanation_models import (
     CancelExplanationResponse,
     ExplanationResponse,
     ExplanationSettings,
+    ProvidersResponse,
 )
 from src.app_context import AppContext
 from src.config import APP_SERVICE
@@ -123,7 +124,7 @@ def cancel_explanation(dataset_id: int) -> CancelExplanationResponse:
 
 
 @router.get("/providers")
-def get_providers() -> list[AllowedProvider]:
+def get_providers() -> ProvidersResponse:
     return {"providers": list(ALLOWED_PROVIDERS) }
 
 

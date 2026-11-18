@@ -5,6 +5,10 @@ from pydantic import BaseModel, Field, SecretStr, model_validator
 from src.explanation.config import MAX_CORRECTIONS
 from src.explanation.llm_providers import AllowedProvider
 
+
+class ProvidersResponse(BaseModel):
+    providers : list[AllowedProvider]
+
 # ------------------------------------------------------------------ API keys
 
 class ApiKeyRequest(BaseModel):

@@ -176,9 +176,20 @@ class GeneDetailAppearanceOut(GeneAppearanceOut):
     significant: bool
 
 
+class GeneAnnotationOut(BaseModel):
+    symbol: str
+    name: str | None = None
+    aliases: list[str] = []
+    prev_symbols: list[str] = []
+    locus_group: str | None = None
+    entrez_id: str | None = None
+    ensembl_id: str | None = None
+
+
 class GeneAppearancesResponse(BaseModel):
     data_version: int
     gene: str
+    annotation: GeneAnnotationOut | None
     cell_type_count: int
     pathway_count: int
     appearances: list[GeneDetailAppearanceOut]
