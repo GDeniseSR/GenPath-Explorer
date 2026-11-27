@@ -1,2 +1,6 @@
 APP_NAME = "GenPathExplorer"
 APP_SERVICE = "piia.cimus.genpath"
+
+HOST = "127.0.0.1"
+PORT = 8000
+URL = f"http://{HOST}:{PORT}"

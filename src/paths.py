@@ -23,6 +23,8 @@ APP_DIR = (
 
 FRONTEND_DIR = BUNDLE_DIR / "frontend"
 
+SPLASH_HTML_PATH = BUNDLE_DIR / "splash" / "splash.html"
+
 BUNDLED_SAMPLES_DIR = BUNDLE_DIR / "data" / "samples"
 EXTERNAL_SAMPLES_DIR = APP_DIR / "samples"
 
