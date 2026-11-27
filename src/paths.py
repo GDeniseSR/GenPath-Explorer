@@ -26,7 +26,7 @@ FRONTEND_DIR = BUNDLE_DIR / "frontend"
 BUNDLED_SAMPLES_DIR = BUNDLE_DIR / "data" / "samples"
 EXTERNAL_SAMPLES_DIR = APP_DIR / "samples"
 
-GENE_ANNOTATIONS_PATH = BUNDLE_DIR / "data" / "hgnc_genes.json"
+GENE_ANNOTATIONS_PATH = BUNDLE_DIR / "data" / "gene_info_hgnc" / "hgnc_genes.json"
 
 def get_sample_dirs() -> list[Path]:
     """Return unique sample root directories to check on startup."""
