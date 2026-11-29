@@ -6,10 +6,11 @@ only place that decides what it contains and how the numbers are rounded.
 
 import math
 from collections import Counter
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 from src.analysis import (
     CellType,
+    Pattern,
     common_genes,
     compare_all_pairs,
     find_patterns,
@@ -17,9 +18,51 @@ from src.analysis import (
     significant_rows_of,
 )
 from src.filters import AnalysisFilters
+from src.pathways import SignificanceSource
 
 # A gene is only a fact if, in at least one cell type, it is in this many significant pathways.
 MIN_PATHWAYS_IN_CELL_TYPE = 2
+
+class CellTypeFacts(TypedDict):
+    name: str
+    significance_source: SignificanceSource
+    significant_pathways: int
+
+class SimilarityFacts(TypedDict):
+    cell_type_a: str
+    cell_type_b: str
+    concordant_pathways: int
+    opposite_pathways: int
+    jaccard_signed: float | None
+    overlap_signed: float | None
+
+class PathwayCellTypeFacts(TypedDict):
+    name: str
+    direction: Literal["enriched", "suppressed"]
+    nes: float
+    significance: float
+
+class PathwayFacts(TypedDict):
+    pathway_id: str
+    pattern: Pattern
+    cell_types: list[PathwayCellTypeFacts]
+    common_genes: list[str] | None  # None when the overlap cannot be computed
+    pct_common_over_union: int | None
+
+class RecurringGeneFacts(TypedDict):
+    gene: str
+    cell_type_count: int
+    pathway_count: int
+    cell_types: list[str]
+    pathways: list[str]
+
+class Facts(TypedDict):
+    collection: str
+    filters: dict[str, Any]  # AnalysisFilters without collection and cell_types
+    cell_types: list[CellTypeFacts]
+    similarity: list[SimilarityFacts]
+    pathways: list[PathwayFacts]
+    recurring_genes: list[RecurringGeneFacts]
 
 
 def is_relevant_gene(gene: dict[str, Any]) -> bool:
@@ -47,7 +90,7 @@ def round_percent(value: float | None) -> int | None:
     return None if value is None else math.floor(value + 0.5)
 
 
-def cell_type_facts(cell_types: list[CellType]) -> list[dict[str, Any]]:
+def cell_type_facts(cell_types: list[CellType]) -> list[CellTypeFacts]:
     return [
         {
             "name": cell_type.name,
@@ -58,7 +101,7 @@ def cell_type_facts(cell_types: list[CellType]) -> list[dict[str, Any]]:
     ]
 
 
-def similarity_facts(cell_types: list[CellType]) -> list[dict[str, Any]]:
+def similarity_facts(cell_types: list[CellType]) -> list[SimilarityFacts]:
     return [
         {
             "cell_type_a": pair["cell_type_a"],
@@ -72,8 +115,8 @@ def similarity_facts(cell_types: list[CellType]) -> list[dict[str, Any]]:
     ]
 
 
-def pathway_facts(cell_types: list[CellType]) -> list[dict[str, Any]]:
-    facts = []
+def pathway_facts(cell_types: list[CellType]) -> list[PathwayFacts]:
+    facts: list[PathwayFacts] = []
 
     for pattern in find_patterns(cell_types):
         significant = significant_rows_of(cell_types, pattern["pathway_id"])
@@ -98,7 +141,7 @@ def pathway_facts(cell_types: list[CellType]) -> list[dict[str, Any]]:
     return facts
 
 
-def recurring_gene_facts(cell_types: list[CellType]) -> list[dict[str, Any]]:
+def recurring_gene_facts(cell_types: list[CellType]) -> list[RecurringGeneFacts]:
     return [
         {
             "gene": gene["gene"],
@@ -112,7 +155,7 @@ def recurring_gene_facts(cell_types: list[CellType]) -> list[dict[str, Any]]:
     ]
 
 
-def build_facts(filters: AnalysisFilters, cell_types: list[CellType]) -> dict[str, Any]:
+def build_facts(filters: AnalysisFilters, cell_types: list[CellType]) -> Facts:
     return {
         "collection": filters.collection,
         "filters": filters.model_dump(exclude={"collection", "cell_types"}),
