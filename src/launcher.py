@@ -1,5 +1,6 @@
 import contextlib
 import json
+import sys
 import threading
 import time
 
@@ -84,7 +85,9 @@ class Launcher:
     def start_server(self, app):
         import uvicorn
 
-        self.server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT))
+        # A windowed build has no console, and the default logging of uvicorn needs one.
+        options = {} if sys.stderr else {"log_config": None}
+        self.server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, **options))
         self.server_thread = threading.Thread(target=self.server.run, daemon=True)
         self.server_thread.start()
 

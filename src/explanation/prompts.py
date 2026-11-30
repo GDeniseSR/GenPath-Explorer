@@ -26,8 +26,10 @@ SECTION_TASKS: dict[Section, str] = {
         "específicas. Menciona todas las rutas. Puedes agrupar las específicas por tipo celular."
     ),
     "common_genes": (
-        "Escribe la sección de genes comunes. Menciona todos los genes recurrentes. Un gen solo "
-        "pertenece a las rutas y tipos celulares con los que aparece en los datos."
+        "Escribe la sección de genes comunes, de forma breve. Menciona todos los genes recurrentes "
+        "con su número de rutas y tipos celulares; puedes agrupar los que coincidan. No copies las "
+        "listas de los datos: cita como máximo dos rutas por gen recurrente y tres genes por ruta. "
+        "Un gen solo pertenece a las rutas y tipos celulares con los que aparece en los datos."
     ),
 }
 

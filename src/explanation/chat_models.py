@@ -32,8 +32,9 @@ from src.explanation.llm_providers import AllowedProvider, get_api_key
 logger = logging.getLogger(__name__)
 
 
-# Creates the chat model of a choice with a timeout in seconds. Injected into the graph.
-ModelFactory = Callable[[ModelChoice, float], BaseChatModel]
+# Creates the chat model of a choice with a timeout in seconds and a limit of output tokens.
+# Injected into the graph.
+ModelFactory = Callable[[ModelChoice, float, int], BaseChatModel]
 
 STRUCTURED_OUTPUT_OPTIONS: dict[AllowedProvider, dict] = {
     "gemini": {"method": "json_schema"},
@@ -73,12 +74,14 @@ class ModelCallError(Exception):
         )
 
 
-def create_chat_model(choice: ModelChoice, timeout_seconds: float) -> BaseChatModel:
+def create_chat_model(
+    choice: ModelChoice, timeout_seconds: float, max_output_tokens: int
+) -> BaseChatModel:
     options = {
         "model": choice.model_id,
         "api_key": get_api_key(choice.provider),
         "timeout": timeout_seconds,
-        "max_tokens": config.MAX_OUTPUT_TOKENS,
+        "max_tokens": max_output_tokens,
         # ask_model retries. The retries of the libraries ignore the time budget.
         "max_retries": 0,
     }
@@ -108,12 +111,14 @@ def ask_model[SchemaType: BaseModel](
     Raises OutOfTimeError or ModelCallError.
     """
 
+    output_tokens = config.MAX_OUTPUT_TOKENS
+
     for is_last_attempt in (False, True):
         seconds_left = deadline - time.monotonic()
         if seconds_left < config.MIN_CALL_SECONDS:
             raise OutOfTimeError
 
-        model = create_model(choice, min(timeout_seconds, seconds_left))
+        model = create_model(choice, min(timeout_seconds, seconds_left), output_tokens)
         structured_model = model.with_structured_output(
             schema, include_raw=True, **STRUCTURED_OUTPUT_OPTIONS[choice.provider]
         )
@@ -136,6 +141,10 @@ def ask_model[SchemaType: BaseModel](
 
         if is_last_attempt or kind not in RETRYABLE_ERRORS:
             raise ModelCallError(kind, choice)
+
+        # An invalid answer is usually a cut off one. Reasoning uses the same tokens.
+        if kind == "invalid_output":
+            output_tokens *= 2
 
         time.sleep(config.RETRY_WAIT_SECONDS)
 
