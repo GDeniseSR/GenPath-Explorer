@@ -20,3 +20,7 @@ RETRY_WAIT_SECONDS = 1
 
 MAX_OUTPUT_TOKENS = 2000
 MAX_PARALLEL_CALLS = 3  # 1 writes the sections one after another.
+
+# MLflow traces of every explanation (see tracing.py).
+TRACING_ENABLED = True
+MLFLOW_EXPERIMENT = "explanations"

@@ -91,18 +91,19 @@ def create_chat_model(choice: ModelChoice, timeout_seconds: float) -> BaseChatMo
 
         case "groq":
             return ChatGroq(**options, reasoning_effort="low", temperature=0.2)
-        
+
 
 def ask_model[SchemaType: BaseModel](
     choice: ModelChoice,
     schema: type[SchemaType],
     messages: list[BaseMessage],
     *,
+    run_name: str,
     create_model: ModelFactory,
     timeout_seconds: float,
     deadline: float,
 ) -> SchemaType:
-    """The structured answer of a model, retrying once.
+    """The structured answer of a model, retrying once. run_name identifies the call in the traces.
 
     Raises OutOfTimeError or ModelCallError.
     """
@@ -118,7 +119,7 @@ def ask_model[SchemaType: BaseModel](
         )
 
         try:
-            reply = structured_model.invoke(messages)
+            reply = structured_model.invoke(messages, config={"run_name": run_name})
         except Exception as error:
             kind = classify_error(error)
             if kind is None:  # A bug, not a problem of the provider.

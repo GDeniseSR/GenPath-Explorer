@@ -7,7 +7,7 @@ GenerationOutput. Nothing else in the graph depends on how it writes.
 
 import operator
 from collections.abc import Callable
-from typing import Annotated, TypedDict, TypeVar
+from typing import Annotated, TypedDict
 
 from langchain_core.messages import BaseMessage
 from pydantic import BaseModel
@@ -18,8 +18,6 @@ from src.explanation.chat_models import ModelCallError, OutOfTimeError, ask_mode
 from src.explanation.dependencies import NodeRuntime
 from src.explanation.sections import Section
 from src.facts import Facts
-
-DraftType = TypeVar("DraftType", bound=BaseModel)
 
 
 class GenerationInput(TypedDict):
@@ -37,7 +35,7 @@ class GenerationOutput(TypedDict):
 Writer = Callable[[GenerationInput, NodeRuntime], GenerationOutput]
 
 
-def call_generator(
+def call_generator[DraftType: BaseModel](
     runtime: NodeRuntime,
     schema: type[DraftType],
     messages: list[BaseMessage],
@@ -59,6 +57,7 @@ def call_generator(
             dependencies.generator,
             schema,
             messages,
+            run_name=f"write {', '.join(sections)}",
             create_model=dependencies.create_model,
             timeout_seconds=config.GENERATOR_TIMEOUT_SECONDS,
             deadline=dependencies.deadline,

@@ -53,6 +53,7 @@ class Launcher:
             from src.app import create_app
             from src.app_context import AppContext
             from src.database import Database
+            from src.explanation.tracing import enable_tracing
             from src.gene_annotations import GeneAnnotations
             from src.paths import get_sample_dirs
             from src.samples import seed_sample_folders
@@ -60,6 +61,7 @@ class Launcher:
             self.show_stage(2, "Preparando la base de datos")
             database = Database()
             seed_sample_folders(database, get_sample_dirs())
+            enable_tracing()
 
             self.show_stage(3, "Cargando anotaciones de genes")
             context = AppContext(database, GeneAnnotations())

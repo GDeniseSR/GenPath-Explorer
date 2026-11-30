@@ -70,6 +70,7 @@ def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
             dependencies.judge,
             JudgeReport,
             judge_messages(state["facts"], text),
+            run_name="review",
             create_model=dependencies.create_model,
             timeout_seconds=config.JUDGE_TIMEOUT_SECONDS,
             deadline=dependencies.deadline,

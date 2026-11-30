@@ -31,6 +31,7 @@ def stream_explanation(
         stream = explanation_graph.stream(
             {"facts": facts, "data_version": data_version},
             context=dependencies,
+            config={"run_name": "explanation"},  # The name of the trace.
             stream_mode=["custom", "values"],
         )
         for mode, chunk in stream:
