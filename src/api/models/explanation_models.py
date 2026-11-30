@@ -51,6 +51,7 @@ class ExplanationSettings(BaseModel):
         default_factory=lambda: ModelChoice(provider="gemini", model_id="gemini-flash-lite-latest")
     )
     use_judge: bool = True
+    use_fallback: bool = True
     max_corrections: int = Field(MAX_CORRECTIONS, ge=0, le=MAX_CORRECTIONS)
 
     @model_validator(mode="after")

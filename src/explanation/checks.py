@@ -41,7 +41,12 @@ class KnownContent:
         for pathway in facts["pathways"]:
             genes.update(pathway["common_genes"] or [])
 
-        counts = [len(facts["pathways"]), len(facts["cell_types"]), *pattern_counts(facts).values()]
+        counts = [
+            len(facts["pathways"]),
+            len(facts["cell_types"]),
+            *pattern_counts(facts).values(),
+            *(len(pathway["cell_types"]) for pathway in facts["pathways"]),
+        ]
 
         return cls(
             pathways={pathway["pathway_id"] for pathway in facts["pathways"]},
@@ -49,7 +54,6 @@ class KnownContent:
             genes=genes,
             numbers=_collect_numbers(facts) | {float(count) for count in [0, *counts]},
         )
-
 
 def check_explanation(facts: Facts, sections: dict[Section, str]) -> list[ExplanationError]:
     known = KnownContent.from_facts(facts)

@@ -14,12 +14,25 @@ MIN_RECURRING_CELL_TYPES = 2
 # Time, in seconds.
 TIME_BUDGET_SECONDS = 60
 GENERATOR_TIMEOUT_SECONDS = 30
+FULL_GENERATOR_TIMEOUT_SECONDS = 35
 JUDGE_TIMEOUT_SECONDS = 20
 MIN_CALL_SECONDS = 10  # A call is not started with less time than this left.
 RETRY_WAIT_SECONDS = 2
+MAX_TRANSIENT_RETRIES = 2
+MAX_BACKOFF_SECONDS = 8.0
 
-MAX_OUTPUT_TOKENS = 4096  # Reasoning included. Doubled to retry an invalid answer.
+MAX_OUTPUT_TOKENS = 2500  # Reasoning included. Doubled to retry an invalid answer.
+SECTION_OUTPUT_TOKENS: dict[str, int] = {
+    "summary": 800,
+    "similarities": 1200,
+    "differences": 1800,
+    "common_genes": 1200,
+}
+FULL_OUTPUT_TOKENS = 3200
+JUDGE_OUTPUT_TOKENS = 4000
+
 MAX_PARALLEL_CALLS = 3  # 1 writes the sections one after another.
+FALLBACK_ERROR_KINDS = ("rate_limit", "unavailable", "invalid_output")
 
 # MLflow traces of every explanation (see tracing.py).
 TRACING_ENABLED = True

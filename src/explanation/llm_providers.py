@@ -16,6 +16,33 @@ from src.config import APP_SERVICE
 AllowedProvider = Literal["gemini", "groq"]
 ALLOWED_PROVIDERS = get_args(AllowedProvider)
 
+GenerationMode = Literal["single_call", "by_section"]
+
+PROVIDER_GENERATION_MODE: dict[AllowedProvider, GenerationMode] = {
+    "groq": "single_call",
+    "gemini": "by_section",
+}
+
+FALLBACK_PROVIDER: dict[AllowedProvider, AllowedProvider] = {
+    "gemini": "groq",
+    "groq": "gemini",
+}
+
+DEFAULT_FALLBACK_MODELS: dict[AllowedProvider, dict[Literal["generator", "judge"], str]] = {
+    "gemini": {
+        "generator": "gemini-flash-latest",
+        "judge": "gemini-flash-lite-latest",
+    },
+    "groq": {
+        "generator": "openai/gpt-oss-120b",
+        "judge": "openai/gpt-oss-20b",
+    },
+}
+
+
+def get_generation_mode(provider: AllowedProvider) -> GenerationMode:
+    return PROVIDER_GENERATION_MODE[provider]
+
 
 def is_api_key_set(provider: AllowedProvider) -> bool:
     try:

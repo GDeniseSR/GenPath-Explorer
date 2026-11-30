@@ -1,6 +1,6 @@
 """The sections of an explanation and everything about them that is written by code."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import Literal, get_args
 
 from src.facts import Facts, PathwayFacts
@@ -15,7 +15,6 @@ PATTERN_NAMES = {
     "specific": "específica de un tipo",
 }
 DIRECTION_NAMES = {"enriched": "enriquecida", "suppressed": "suprimida"}
-SIGNIFICANCE_NAMES = {"padj": "p ajustado", "qvalue": "q-valor", "pvalue": "p-valor"}
 EMPTY_SECTION = "No hay datos para esta sección."
 
 
@@ -40,18 +39,32 @@ def describe_section(facts: Facts, section: Section) -> list[str]:
         case "summary":
             return _describe_overview(facts)
         case "similarities":
-            return _describe_similarity(facts) + "\n\n" + _describe_pathways(facts, ("same",))
+            return _describe_similarity(facts) + _describe_same_pathways(facts)
         case "differences":
-            return _describe_pathways(facts, ("opposite", "mixed", "specific"))
+            return _describe_difference_pathways(facts)
         case "common_genes":
             return _describe_common_genes(facts) + _describe_recurring_genes(facts)
+
+
+def describe_for_judge(facts: Facts) -> list[str]:
+    """Compact facts for the judge, without NES or p-values (verified by code)."""
+
+    return [
+        *_describe_overview(facts),
+        *_describe_similarity(facts),
+        *_describe_same_pathways(facts, include_stats=False),
+        *_describe_difference_pathways(facts, include_stats=False),
+        *_describe_common_genes(facts),
+        *_describe_recurring_genes(facts),
+    ]
 
 
 def _fallback_text(facts: Facts, section: Section) -> str:
     lines = describe_section(facts, section)
     if not lines:
         return EMPTY_SECTION
-    return "".join(line if section == "summary" else f"- {line}" for line in lines)
+    return "\n".join(line if section == "summary" else f"- {line}" for line in lines)
+
 
 def complete_sections(facts: Facts, written: dict[Section, str]) -> dict[Section, str]:
     return {
@@ -62,14 +75,14 @@ def complete_sections(facts: Facts, written: dict[Section, str]) -> dict[Section
 
 def render_text(facts: Facts, sections: dict[Section, str]) -> str:
     blocks = [f"{body.strip()}" for body in sections.values()]
-    blocks.append("\n".join(["LIMITACIONES", *(f"- {line}" for line in _limitations(facts))]))
+    blocks.append("\n".join(["## Limitaciones", *(f"- {line}" for line in _limitations(facts))]))
     return "\n\n".join(blocks)
 
 
 def _describe_overview(facts: Facts) -> list[str]:
     counts = pattern_counts(facts)
     cell_types = "; ".join(
-        f"{cell_type['name']} ({cell_type['significant_pathways']} rutas significativas).\n"
+        f"{cell_type['name']} ({cell_type['significant_pathways']} rutas significativas)"
         for cell_type in facts["cell_types"]
     )
     patterns = ". ".join(
@@ -77,8 +90,8 @@ def _describe_overview(facts: Facts) -> list[str]:
     )
 
     return [
-        f"Colección analizada: {facts['collection']}.\n",
-        f"Tipos celulares comparados: {cell_types}.\n",
+        f"Colección analizada: {facts['collection']}.",
+        f"Tipos celulares comparados: {cell_types}.",
         f"Rutas descritas: {len(facts['pathways'])}. {patterns}.",
     ]
 
@@ -88,34 +101,94 @@ def _describe_similarity(facts: Facts) -> list[str]:
         f"{pair['cell_type_a']} y {pair['cell_type_b']}: "
         f"{pair['concordant_pathways']} rutas concordantes y {pair['opposite_pathways']} opuestas; "
         f"Jaccard con signo {format_number(pair['jaccard_signed'])}; "
-        f"solapamiento con signo {format_number(pair['overlap_signed'])}.\n"
+        f"solapamiento con signo {format_number(pair['overlap_signed'])}."
         for pair in facts["similarity"]
     ]
 
 
-def _describe_pathways(facts: Facts, patterns: tuple[str, ...]) -> list[str]:
-    significance_names = {
-        cell_type["name"]: SIGNIFICANCE_NAMES[cell_type["significance_source"]]
-        for cell_type in facts["cell_types"]
-    }
+def _describe_same_pathways(facts: Facts, *, include_stats: bool = True) -> list[str]:
+    groups: dict[tuple[str, tuple[str, ...]], list[PathwayFacts]] = defaultdict(list)
 
-    def describe(pathway: PathwayFacts) -> str:
-        results = "; ".join(
-            f"{DIRECTION_NAMES[result['direction']]} en {result['name']} "
-            f"(NES {format_number(result['nes'])}, "
-            f"{significance_names[result['name']]} {format_number(result['significance'])})\n"
-            for result in pathway["cell_types"]
+    for pathway in facts["pathways"]:
+        if pathway["pattern"] != "same":
+            continue
+        direction = pathway["cell_types"][0]["direction"]
+        cell_types = tuple(entry["name"] for entry in pathway["cell_types"])
+        groups[(direction, cell_types)].append(pathway)
+
+    lines: list[str] = []
+    for (direction, cell_types), group in groups.items():
+        if include_stats:
+            items = "; ".join(
+                f"{p['pathway_id']} (NES {' / '.join(format_number(c['nes']) for c in p['cell_types'])})"
+                for p in group
+            )
+        else:
+            items = "; ".join(p["pathway_id"] for p in group)
+
+        lines.append(
+            f"Mismo sentido, {DIRECTION_NAMES[direction]} en {', '.join(cell_types)} "
+            f"({len(cell_types)} tipos): {items}."
         )
-        return f"{pathway['pathway_id']} ({PATTERN_NAMES[pathway['pattern']]}): {results}."
 
-    return [describe(pathway) for pathway in facts["pathways"] if pathway["pattern"] in patterns]
+    return lines
+
+
+def _describe_difference_pathways(facts: Facts, *, include_stats: bool = True) -> list[str]:
+    lines: list[str] = []
+    specific_groups: dict[tuple[str, str], list[PathwayFacts]] = defaultdict(list)
+
+    for pathway in facts["pathways"]:
+        pattern = pathway["pattern"]
+        if pattern in ("opposite", "mixed"):
+            enriched = [c for c in pathway["cell_types"] if c["direction"] == "enriched"]
+            suppressed = [c for c in pathway["cell_types"] if c["direction"] == "suppressed"]
+            parts: list[str] = []
+
+            if enriched:
+                names = (
+                    ", ".join(f"{c['name']} (NES {format_number(c['nes'])})" for c in enriched)
+                    if include_stats
+                    else ", ".join(c["name"] for c in enriched)
+                )
+                parts.append(f"enriquecida en {names}")
+
+            if suppressed:
+                names = (
+                    ", ".join(f"{c['name']} (NES {format_number(c['nes'])})" for c in suppressed)
+                    if include_stats
+                    else ", ".join(c["name"] for c in suppressed)
+                )
+                parts.append(f"suprimida en {names}")
+
+            lines.append(
+                f"{pathway['pathway_id']} ({PATTERN_NAMES[pattern]}): {'; '.join(parts)}."
+            )
+        elif pattern == "specific":
+            entry = pathway["cell_types"][0]
+            specific_groups[(entry["name"], entry["direction"])].append(pathway)
+
+    for (cell_type, direction), group in specific_groups.items():
+        items = (
+            "; ".join(
+                f"{p['pathway_id']} (NES {format_number(p['cell_types'][0]['nes'])})"
+                for p in group
+            )
+            if include_stats
+            else "; ".join(p["pathway_id"] for p in group)
+        )
+        lines.append(
+            f"Específica de {cell_type} ({DIRECTION_NAMES[direction]}): {items}."
+        )
+
+    return lines
 
 
 def _describe_common_genes(facts: Facts) -> list[str]:
     return [
         f"{pathway['pathway_id']}, genes comunes ({pathway['common_gene_count']}, "
         f"{pathway['pct_common_over_union']} % sobre la unión): "
-        f"{', '.join(pathway['common_genes'])}.\n"
+        f"{', '.join(pathway['common_genes'])}."
         for pathway in facts["pathways"]
         if pathway["common_genes"]
     ]

@@ -21,6 +21,13 @@ from src.explanation import config
 from src.filters import AnalysisFilters
 from src.pathways import SignificanceSource
 
+PATTERN_ORDER: dict[Pattern, int] = {
+    "same": 0,
+    "opposite": 1,
+    "mixed": 2,
+    "specific": 3,
+}
+
 
 class CellTypeFacts(TypedDict):
     name: str
@@ -96,10 +103,13 @@ def take_turns_by_cell_type(patterns: list[dict[str, Any]]) -> list[dict[str, An
     return sorted(patterns, key=lambda p: (turns[p["pathway_id"]], pattern_strength(p)))
 
 
-def select_patterns(patterns: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """At most MAX_PATHWAYS, ordered by pathway id.
+def select_patterns(
+    patterns: list[dict[str, Any]],
+    cell_type_names: list[str] = (),
+) -> list[dict[str, Any]]:
+    """At most MAX_PATHWAYS, grouped by pattern, direction, breadth, and cell type order.
 
-    Priority: different directions, then same direction, then specific ones.
+    Priority when capping: different directions, then same direction, then specific ones.
     """
 
     def with_pattern(*names: Pattern) -> list[dict[str, Any]]:
@@ -111,7 +121,39 @@ def select_patterns(patterns: list[dict[str, Any]]) -> list[dict[str, Any]]:
         *take_turns_by_cell_type(with_pattern("specific")),
     ]
 
-    return sorted(ranked[:config.MAX_PATHWAYS], key=lambda pattern: pattern["pathway_id"])
+    selected = ranked[:config.MAX_PATHWAYS]
+    cell_type_order = {name: index for index, name in enumerate(cell_type_names)}
+    fallback_index = len(cell_type_order)
+
+    def display_key(pattern: dict[str, Any]) -> tuple:
+        entries = pattern["cell_types"]
+        all_enriched = all(entry["nes"] > 0 for entry in entries)
+        all_suppressed = all(entry["nes"] <= 0 for entry in entries)
+        direction_rank = 0 if all_enriched else (1 if all_suppressed else 0)
+
+        ordered_entries = sorted(
+            entries,
+            key=lambda entry: (
+                0 if entry["nes"] > 0 else 1,
+                cell_type_order.get(entry["cell_type"], fallback_index),
+                entry["cell_type"],
+            ),
+        )
+        cell_indices = tuple(
+            cell_type_order.get(entry["cell_type"], fallback_index)
+            for entry in ordered_entries
+        )
+
+        return (
+            PATTERN_ORDER[pattern["pattern"]],
+            direction_rank,
+            -len(entries),
+            cell_indices,
+            -pattern["mean_abs_nes"],
+            pattern["pathway_id"],
+        )
+
+    return sorted(selected, key=display_key)
 
 
 def round_nes(value: float) -> float:
@@ -165,12 +207,23 @@ def pathway_facts(
     """genes is the ranking of find_recurring_genes: common genes are listed in that order."""
 
     gene_ranks = {gene["gene"]: rank for rank, gene in enumerate(genes)}
+    cell_type_order = {cell_type.name: index for index, cell_type in enumerate(cell_types)}
+    fallback_index = len(cell_type_order)
     facts: list[PathwayFacts] = []
 
     for pattern in patterns:
         significant = significant_rows_of(cell_types, pattern["pathway_id"])
         common = common_genes([row for _, row in significant])
         ranked = sorted(common["intersection"], key=gene_ranks.__getitem__) if common else None
+
+        sorted_entries = sorted(
+            pattern["cell_types"],
+            key=lambda entry: (
+                0 if entry["nes"] > 0 else 1,
+                cell_type_order.get(entry["cell_type"], fallback_index),
+                entry["cell_type"],
+            ),
+        )
 
         facts.append({
             "pathway_id": pattern["pathway_id"],
@@ -182,7 +235,7 @@ def pathway_facts(
                     "nes": round_nes(entry["nes"]),
                     "significance": round_significance(entry["significance"]),
                 }
-                for entry in pattern["cell_types"]
+                for entry in sorted_entries
             ],
             "common_genes": None if ranked is None else ranked[:config.MAX_COMMON_GENES],
             "common_gene_count": None if ranked is None else len(ranked),
@@ -216,7 +269,7 @@ def recurring_gene_facts(
 
 def build_facts(filters: AnalysisFilters, cell_types: list[CellType]) -> Facts:
     patterns = find_patterns(cell_types)
-    listed_patterns = select_patterns(patterns)
+    listed_patterns = select_patterns(patterns, [cell_type.name for cell_type in cell_types])
     genes = find_recurring_genes(cell_types)
     recurring_genes = [gene for gene in genes if is_recurring_gene(gene)]
     listed_genes = recurring_genes[:config.MAX_RECURRING_GENES]

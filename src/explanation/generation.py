@@ -12,7 +12,7 @@ from typing import Annotated, Any, TypedDict
 from langchain_core.messages import BaseMessage
 from pydantic import BaseModel
 
-from src.api.models.explanation_models import ProviderError
+from src.api.models.explanation_models import ModelChoice, ProviderError
 from src.explanation import config
 from src.explanation.chat_models import ModelCallError, OutOfTimeError, ask_model
 from src.explanation.dependencies import NodeRuntime
@@ -42,6 +42,9 @@ def call_generator[DraftType: BaseModel](
     sections: list[Section],
     schema: type[DraftType] | None = None,
     read_sections: Callable[[Any], dict[Section, str]] | None = None,
+    choice: ModelChoice | None = None,
+    max_output_tokens: int = config.MAX_OUTPUT_TOKENS,
+    timeout_seconds: float = config.GENERATOR_TIMEOUT_SECONDS,
 ) -> GenerationOutput:
     """One call to the generator. Its answer, or its problem, as a GenerationOutput.
 
@@ -51,29 +54,34 @@ def call_generator[DraftType: BaseModel](
 
     dependencies = runtime.context
     dependencies.stop_if_cancelled()
+    model_choice = choice or dependencies.generator
     run_name = f"write {', '.join(sections)}"
 
     try:
         if schema is None:
             reply = ask_model(
-                dependencies.generator,
+                model_choice,
                 messages,
                 run_name=run_name,
                 create_model=dependencies.create_model,
-                timeout_seconds=config.GENERATOR_TIMEOUT_SECONDS,
+                timeout_seconds=timeout_seconds,
                 deadline=dependencies.deadline,
+                max_output_tokens=max_output_tokens,
+                cancelled=dependencies.cancelled,
             )
             written = read_sections(reply) if read_sections else {sections[0]: reply}
         else:
             assert read_sections is not None
             draft = ask_model(
-                dependencies.generator,
+                model_choice,
                 messages,
                 schema=schema,
                 run_name=run_name,
                 create_model=dependencies.create_model,
-                timeout_seconds=config.GENERATOR_TIMEOUT_SECONDS,
+                timeout_seconds=timeout_seconds,
                 deadline=dependencies.deadline,
+                max_output_tokens=max_output_tokens,
+                cancelled=dependencies.cancelled,
             )
             written = read_sections(draft)
     except OutOfTimeError:
@@ -95,7 +103,7 @@ def merge_outputs(outputs: list[GenerationOutput]) -> GenerationOutput:
 
 
 def _output(
-    sections: dict[Section, list[str]] | None = None,
+    sections: dict[Section, str] | None = None,
     model_errors: list[ProviderError] | None = None,
     timed_out_sections: list[Section] | None = None,
 ) -> GenerationOutput:

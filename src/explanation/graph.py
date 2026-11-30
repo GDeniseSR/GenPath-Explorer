@@ -5,6 +5,7 @@ optionally, a judge model reviews it. There is no correction step yet.
 """
 
 import operator
+import time
 from typing import Annotated, Literal
 
 from langgraph.graph import END, START, StateGraph
@@ -14,6 +15,7 @@ from src.api.models.explanation_models import (
     ExplanationError,
     ExplanationFailure,
     ExplanationResponse,
+    ModelChoice,
     ProgressEvent,
     TimeLimitReport,
     Verification,
@@ -64,22 +66,44 @@ def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
 
     sections = complete_sections(state["facts"], state["sections"])
     text = render_text(state["facts"], sections)
+    messages = judge_messages(state["facts"], text)
 
-    try:
-        report = ask_model(
-            dependencies.judge,
-            judge_messages(state["facts"], text),
+    def call_judge(choice: ModelChoice) -> JudgeReport:
+        return ask_model(
+            choice,
+            messages,
             schema=JudgeReport,
             run_name="review",
             create_model=dependencies.create_model,
             timeout_seconds=config.JUDGE_TIMEOUT_SECONDS,
             deadline=dependencies.deadline,
+            max_output_tokens=config.JUDGE_OUTPUT_TOKENS,
+            cancelled=dependencies.cancelled,
         )
+
+    try:
+        report = call_judge(dependencies.judge)
     except OutOfTimeError:
         return {"judge_used": False, "judge_timed_out": True}
     except ModelCallError as error:
-        reported = error.kind in REPORTED_JUDGE_ERRORS
-        return {"judge_used": False, "model_errors": [error.report("judge")] if reported else []}
+        if (
+            dependencies.fallback_judge is not None
+            and error.kind in config.FALLBACK_ERROR_KINDS
+            and dependencies.deadline - time.monotonic() >= config.MIN_CALL_SECONDS
+        ):
+            try:
+                report = call_judge(dependencies.fallback_judge)
+            except OutOfTimeError:
+                return {"judge_used": False, "judge_timed_out": True}
+            except ModelCallError as fallback_error:
+                reported = fallback_error.kind in REPORTED_JUDGE_ERRORS
+                return {
+                    "judge_used": False,
+                    "model_errors": [fallback_error.report("judge")] if reported else [],
+                }
+        else:
+            reported = error.kind in REPORTED_JUDGE_ERRORS
+            return {"judge_used": False, "model_errors": [error.report("judge")] if reported else []}
 
     return {"judge_used": True, "errors": errors_from_judge(report, sections)}
 

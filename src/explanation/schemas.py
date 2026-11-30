@@ -22,3 +22,18 @@ class JudgeFinding(BaseModel):
 
 class JudgeReport(BaseModel):
     findings: list[JudgeFinding]
+
+
+class FullExplanationDraft(BaseModel):
+    similarities: list[str] = Field(
+        description="Líneas o bloques en markdown de la sección Similitudes (con título H2). Lista vacía si no hay datos."
+    )
+    differences: list[str] = Field(
+        description="Líneas o bloques en markdown de la sección Diferencias (con título H2). Lista vacía si no hay datos."
+    )
+    common_genes: list[str] = Field(
+        description="Líneas o bloques en markdown de la sección Genes comunes (con título H2). Lista vacía si no hay datos."
+    )
+    summary: list[str] = Field(
+        description="Párrafos en markdown de la sección Resumen (80 a 120 palabras, con título H2)."
+    )

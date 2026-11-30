@@ -1,8 +1,13 @@
 """How the models are created and called. The only file with provider-specific code."""
 
 import logging
+import random
+import re
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Literal, overload
 
 import groq
@@ -27,6 +32,7 @@ from pydantic import BaseModel
 
 from src.api.models.explanation_models import ModelChoice, ModelErrorKind, ProviderError
 from src.explanation import config
+from src.explanation.cancellation import ExplanationCancelledError
 from src.explanation.llm_providers import AllowedProvider, get_api_key
 
 logger = logging.getLogger(__name__)
@@ -50,6 +56,12 @@ ERROR_MESSAGES: dict[ModelErrorKind, str] = {
     "auth": "El proveedor ha rechazado la clave de API.",
     "bad_request": "El proveedor ha rechazado la petición. Comprueba el modelo elegido.",
 }
+
+RETRY_DELAY_TEXT_PATTERN = re.compile(
+    r"(?:retry[-_ ]?(?:in|after|delay)|try again in)\s*[:=\"']*\s*(\d+(?:\.\d+)?)\s*"
+    r"(ms|milliseconds?|s|sec|seconds?|m|min|minutes?)?",
+    re.IGNORECASE,
+)
 
 
 class OutOfTimeError(Exception):
@@ -106,6 +118,8 @@ def ask_model[SchemaType: BaseModel](
     create_model: ModelFactory,
     timeout_seconds: float,
     deadline: float,
+    max_output_tokens: int = config.MAX_OUTPUT_TOKENS,
+    cancelled: threading.Event | None = None,
 ) -> SchemaType: ...
 
 
@@ -119,6 +133,8 @@ def ask_model(
     create_model: ModelFactory,
     timeout_seconds: float,
     deadline: float,
+    max_output_tokens: int = config.MAX_OUTPUT_TOKENS,
+    cancelled: threading.Event | None = None,
 ) -> str: ...
 
 
@@ -131,15 +147,23 @@ def ask_model[SchemaType: BaseModel](
     create_model: ModelFactory,
     timeout_seconds: float,
     deadline: float,
+    max_output_tokens: int = config.MAX_OUTPUT_TOKENS,
+    cancelled: threading.Event | None = None,
 ) -> SchemaType | str:
-    """The answer of a model (structured if `schema` is given, text otherwise), retrying once.
+    """The answer of a model (structured if `schema` is given, text otherwise), with retries.
 
-    run_name identifies the call in the traces. Raises OutOfTimeError or ModelCallError.
+    run_name identifies the call in the traces. Raises OutOfTimeError,
+    ModelCallError or ExplanationCancelledError.
     """
 
-    output_tokens = config.MAX_OUTPUT_TOKENS
+    output_tokens = max_output_tokens
+    transient_retries = 0
+    invalid_retries = 0
 
-    for is_last_attempt in (False, True):
+    while True:
+        if cancelled is not None and cancelled.is_set():
+            raise ExplanationCancelledError
+
         seconds_left = deadline - time.monotonic()
         if seconds_left < config.MIN_CALL_SECONDS:
             raise OutOfTimeError
@@ -153,6 +177,8 @@ def ask_model[SchemaType: BaseModel](
             else model
         )
 
+        last_error: Exception | None = None
+
         try:
             reply = runnable.invoke(messages, config={"run_name": run_name})
         except Exception as error:
@@ -161,6 +187,7 @@ def ask_model[SchemaType: BaseModel](
                 raise
             if kind == "timeout":
                 raise OutOfTimeError from error
+            last_error = error
             logger.warning("Call to %s failed: %s", choice.model_id, error)
         else:
             if schema is not None:
@@ -174,14 +201,35 @@ def ask_model[SchemaType: BaseModel](
             kind = "invalid_output"
             logger.warning("Invalid or truncated answer of %s", choice.model_id)
 
-        if is_last_attempt or kind not in RETRYABLE_ERRORS:
+        if kind not in RETRYABLE_ERRORS:
             raise ModelCallError(kind, choice)
 
-        # An invalid answer is usually a cut off one. Reasoning uses the same tokens.
         if kind == "invalid_output":
+            if invalid_retries >= 1:
+                raise ModelCallError(kind, choice)
+            invalid_retries += 1
+            # An invalid answer is usually a cut off one. Reasoning uses the same tokens.
             output_tokens *= 2
+            wait_seconds = float(config.RETRY_WAIT_SECONDS)
+        else:
+            if transient_retries >= config.MAX_TRANSIENT_RETRIES:
+                raise ModelCallError(kind, choice)
+            transient_retries += 1
 
-        time.sleep(config.RETRY_WAIT_SECONDS)
+            if kind == "rate_limit":
+                retry_after = _extract_retry_after(last_error) if last_error is not None else None
+                wait_seconds = (
+                    max(0.1, retry_after)
+                    if retry_after is not None
+                    else _backoff_delay(transient_retries)
+                )
+            else:
+                wait_seconds = _backoff_delay(transient_retries)
+
+        if deadline - time.monotonic() - wait_seconds < config.MIN_CALL_SECONDS:
+            raise ModelCallError(kind, choice)
+
+        _wait_or_cancel(wait_seconds, cancelled)
 
 
 def classify_error(error: Exception) -> ModelErrorKind | Literal["timeout"] | None:
@@ -222,3 +270,82 @@ def classify_error(error: Exception) -> ModelErrorKind | Literal["timeout"] | No
 
 def _is_truncated(reply: BaseMessage) -> bool:
     return reply.response_metadata.get("finish_reason") in TRUNCATED_FINISH_REASONS
+
+
+def _backoff_delay(attempt: int) -> float:
+    base = min(config.MAX_BACKOFF_SECONDS, config.RETRY_WAIT_SECONDS * (2 ** (attempt - 1)))
+    return min(config.MAX_BACKOFF_SECONDS, base * random.uniform(0.75, 1.25))
+
+
+def _wait_or_cancel(seconds: float, cancelled: threading.Event | None) -> None:
+    if cancelled is None:
+        time.sleep(seconds)
+    elif cancelled.wait(seconds):
+        raise ExplanationCancelledError
+
+
+def _iter_exception_chain(error: Exception) -> Iterator[BaseException]:
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
+def _get_header(headers: object, name: str) -> str | None:
+    if not isinstance(headers, Mapping):
+        return None
+    target = name.lower()
+    for key, value in headers.items():
+        if str(key).lower() == target and value is not None:
+            return str(value)
+    return None
+
+
+def _parse_retry_after_header(value: str) -> float | None:
+    try:
+        return max(0.0, float(value.strip()))
+    except ValueError:
+        pass
+
+    try:
+        dt = parsedate_to_datetime(value.strip())
+    except (TypeError, ValueError):
+        return None
+
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return max(0.0, (dt - datetime.now(UTC)).total_seconds())
+
+
+def _extract_retry_after(error: Exception) -> float | None:
+    for exc in _iter_exception_chain(error):
+        headers = getattr(getattr(exc, "response", None), "headers", None) or getattr(
+            exc, "headers", None
+        )
+        if headers is not None:
+            ms_value = _get_header(headers, "retry-after-ms")
+            if ms_value is not None:
+                try:
+                    return max(0.0, float(ms_value.strip()) / 1000.0)
+                except ValueError:
+                    pass
+
+            retry_value = _get_header(headers, "retry-after")
+            if retry_value is not None:
+                parsed = _parse_retry_after_header(retry_value)
+                if parsed is not None:
+                    return parsed
+
+        match = RETRY_DELAY_TEXT_PATTERN.search(str(exc))
+        if match:
+            amount = float(match.group(1))
+            unit = (match.group(2) or "s").lower()
+            if unit.startswith("ms"):
+                return max(0.0, amount / 1000.0)
+            if unit.startswith("m"):
+                return max(0.0, amount * 60.0)
+            return max(0.0, amount)
+
+    return None

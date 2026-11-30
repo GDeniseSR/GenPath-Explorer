@@ -18,6 +18,7 @@ from src.api.models.explanation_models import (
     ExplanationFailure,
     ExplanationResponse,
     ExplanationSettings,
+    ModelChoice,
     ProgressEvent,
     ProvidersResponse,
 )
@@ -29,6 +30,8 @@ from src.explanation.config import TIME_BUDGET_SECONDS
 from src.explanation.dependencies import ExplanationDependencies
 from src.explanation.llm_providers import (
     ALLOWED_PROVIDERS,
+    DEFAULT_FALLBACK_MODELS,
+    FALLBACK_PROVIDER,
     AllowedProvider,
     get_api_key,
     get_models,
@@ -63,6 +66,20 @@ def load_settings(database: Database) -> ExplanationSettings:
     return ExplanationSettings.model_validate(saved) if saved else ExplanationSettings()
 
 
+def _fallback_choice(
+    primary: ModelChoice | None, role: str, use_fallback: bool
+) -> ModelChoice | None:
+    if not use_fallback or primary is None:
+        return None
+    other_provider = FALLBACK_PROVIDER[primary.provider]
+    if not is_api_key_set(other_provider):
+        return None
+    return ModelChoice(
+        provider=other_provider,
+        model_id=DEFAULT_FALLBACK_MODELS[other_provider][role],
+    )
+
+
 def prepare_explanation(
     request: Request, dataset_id: int, filters: ComparisonFilters, refresh: bool = True
 ) -> PreparedExplanation:
@@ -93,6 +110,8 @@ def prepare_explanation(
         create_model=create_chat_model,
         deadline=time.monotonic() + TIME_BUDGET_SECONDS,
         cancelled=context.explanation_runs.start(dataset_id),
+        fallback_generator=_fallback_choice(settings.generator, "generator", settings.use_fallback),
+        fallback_judge=_fallback_choice(judge, "judge", settings.use_fallback),
     )
 
     return PreparedExplanation(build_facts(filters, cell_types), data_version, dependencies)
