@@ -3,7 +3,7 @@
 import logging
 import time
 from collections.abc import Callable
-from typing import Literal
+from typing import Literal, overload
 
 import groq
 import httpx2  # The HTTP library of google-genai.
@@ -96,19 +96,45 @@ def create_chat_model(
             return ChatGroq(**options, reasoning_effort="low", temperature=0.2)
 
 
+@overload
 def ask_model[SchemaType: BaseModel](
     choice: ModelChoice,
-    schema: type[SchemaType],
     messages: list[BaseMessage],
     *,
+    schema: type[SchemaType],
     run_name: str,
     create_model: ModelFactory,
     timeout_seconds: float,
     deadline: float,
-) -> SchemaType:
-    """The structured answer of a model, retrying once. run_name identifies the call in the traces.
+) -> SchemaType: ...
 
-    Raises OutOfTimeError or ModelCallError.
+
+@overload
+def ask_model(
+    choice: ModelChoice,
+    messages: list[BaseMessage],
+    *,
+    schema: None = None,
+    run_name: str,
+    create_model: ModelFactory,
+    timeout_seconds: float,
+    deadline: float,
+) -> str: ...
+
+
+def ask_model[SchemaType: BaseModel](
+    choice: ModelChoice,
+    messages: list[BaseMessage],
+    *,
+    schema: type[SchemaType] | None = None,
+    run_name: str,
+    create_model: ModelFactory,
+    timeout_seconds: float,
+    deadline: float,
+) -> SchemaType | str:
+    """The answer of a model (structured if `schema` is given, text otherwise), retrying once.
+
+    run_name identifies the call in the traces. Raises OutOfTimeError or ModelCallError.
     """
 
     output_tokens = config.MAX_OUTPUT_TOKENS
@@ -119,12 +145,16 @@ def ask_model[SchemaType: BaseModel](
             raise OutOfTimeError
 
         model = create_model(choice, min(timeout_seconds, seconds_left), output_tokens)
-        structured_model = model.with_structured_output(
-            schema, include_raw=True, **STRUCTURED_OUTPUT_OPTIONS[choice.provider]
+        runnable = (
+            model.with_structured_output(
+                schema, include_raw=True, **STRUCTURED_OUTPUT_OPTIONS[choice.provider]
+            )
+            if schema is not None
+            else model
         )
 
         try:
-            reply = structured_model.invoke(messages, config={"run_name": run_name})
+            reply = runnable.invoke(messages, config={"run_name": run_name})
         except Exception as error:
             kind = classify_error(error)
             if kind is None:  # A bug, not a problem of the provider.
@@ -133,9 +163,14 @@ def ask_model[SchemaType: BaseModel](
                 raise OutOfTimeError from error
             logger.warning("Call to %s failed: %s", choice.model_id, error)
         else:
+            if schema is not None:
+                raw, parsed = reply["raw"], reply["parsed"]
+            else:
+                raw, parsed = reply, reply.text.strip()
+
             # A truncated answer can still be parsed, with its text cut off.
-            if reply["parsed"] is not None and not _is_truncated(reply["raw"]):
-                return reply["parsed"]
+            if parsed and not _is_truncated(raw):
+                return parsed
             kind = "invalid_output"
             logger.warning("Invalid or truncated answer of %s", choice.model_id)
 

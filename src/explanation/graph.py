@@ -68,8 +68,8 @@ def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
     try:
         report = ask_model(
             dependencies.judge,
-            JudgeReport,
             judge_messages(state["facts"], text),
+            schema=JudgeReport,
             run_name="review",
             create_model=dependencies.create_model,
             timeout_seconds=config.JUDGE_TIMEOUT_SECONDS,
@@ -81,7 +81,7 @@ def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
         reported = error.kind in REPORTED_JUDGE_ERRORS
         return {"judge_used": False, "model_errors": [error.report("judge")] if reported else []}
 
-    return {"judge_used": True, "errors": errors_from_judge(report, text)}
+    return {"judge_used": True, "errors": errors_from_judge(report, sections)}
 
 
 def finalize(state: ExplanationState, runtime: NodeRuntime) -> dict:

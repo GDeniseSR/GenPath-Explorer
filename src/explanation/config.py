@@ -13,12 +13,12 @@ MIN_RECURRING_CELL_TYPES = 2
 
 # Time, in seconds.
 TIME_BUDGET_SECONDS = 60
-GENERATOR_TIMEOUT_SECONDS = 25
+GENERATOR_TIMEOUT_SECONDS = 30
 JUDGE_TIMEOUT_SECONDS = 20
 MIN_CALL_SECONDS = 10  # A call is not started with less time than this left.
-RETRY_WAIT_SECONDS = 1
+RETRY_WAIT_SECONDS = 2
 
-MAX_OUTPUT_TOKENS = 2500  # Reasoning included. Doubled to retry an invalid answer.
+MAX_OUTPUT_TOKENS = 4096  # Reasoning included. Doubled to retry an invalid answer.
 MAX_PARALLEL_CALLS = 3  # 1 writes the sections one after another.
 
 # MLflow traces of every explanation (see tracing.py).

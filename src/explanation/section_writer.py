@@ -13,7 +13,6 @@ from src.explanation.generation import (
     merge_outputs,
 )
 from src.explanation.prompts import section_messages, summary_messages
-from src.explanation.schemas import SectionDraft
 from src.explanation.sections import Section, describe_section
 
 BODY_SECTIONS: tuple[Section, ...] = ("similarities", "differences", "common_genes")
@@ -46,8 +45,7 @@ def _write_section(
 
     return call_generator(
         runtime,
-        SectionDraft,
         messages,
         sections=[section],
-        read_sections=lambda draft: {section: draft.items},
+        read_sections=lambda text: {section: text},
     )

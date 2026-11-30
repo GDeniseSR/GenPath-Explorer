@@ -1,20 +1,26 @@
 """The messages sent to the models."""
 
+from typing import get_args
+
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
-from src.explanation.sections import SECTION_HEADINGS, Section, describe_section
+from src.explanation.sections import Section, describe_section
 from src.facts import Facts
 
 BASE_WORDS = 40
 WORDS_PER_FACT = 10
 
 GENERATOR_RULES = """\
-Explicas en español los resultados de un análisis GSEA. Usa únicamente los datos recibidos.
+Explicas en español los resultados de un análisis GSEA. Usa únicamente los datos recibidos.\n
 1. Escribe los nombres de rutas, genes y tipos celulares exactamente como aparecen.
 2. Expresa la dirección solo con "enriquecida" o "suprimida".
 3. Copia las cifras tal como aparecen, con coma decimal. No calcules cifras nuevas.
 4. No atribuyas causas, activación, inhibición ni conclusiones biológicas.
-5. No añadas encabezados ni viñetas."""
+5. Utiliza formato markdown.
+6. Escribe el título de cada sección (H2).
+7. Escribe párrafos breves, con subtítulos H3 o más pequeños. Utiliza listas con guiones en lugar de listas numeradas.
+8. Evita repetir información redundante. 
+"""
 
 SECTION_TASKS: dict[Section, str] = {
     "similarities": (
@@ -43,6 +49,7 @@ Gravedad:
 - critical: invenciones, dirección del enriquecimiento invertida, genes asociados a otra ruta.
 - serious: activación, inhibición, causas o conclusiones no respaldadas; contradicciones.
 - minor: imprecisiones, repeticiones u omisiones secundarias.
+Indica la sección afectada: summary (RESUMEN), similarities (SIMILITUDES), differences (DIFERENCIAS) o common_genes (GENES COMUNES).
 Si no hay problemas, devuelve una lista vacía."""
 
 
@@ -59,17 +66,17 @@ def section_messages(facts: Facts, section: Section) -> list[BaseMessage]:
     ]
 
 
-def summary_messages(facts: Facts, written: dict[Section, list[str]]) -> list[BaseMessage]:
+def summary_messages(facts: Facts, written: dict[Section, str]) -> list[BaseMessage]:
     """The summary is written last and reads the other sections, so they agree."""
 
     other_sections = "\n\n".join(
-        f"{SECTION_HEADINGS[section]}\n{_join(items)}" for section, items in written.items()
+        f"{body}" for body in written.values()
     )
 
     return [
         SystemMessage(GENERATOR_RULES),
         HumanMessage(
-            "Escribe un resumen de 80 a 120 palabras, en un único elemento, con lo más destacado. "
+            "Escribe un resumen de 80 a 120 palabras, con lo más destacado. "
             "No enumeres todas las rutas.\n\n"
             f"Datos generales:\n{_join(describe_section(facts, 'summary'))}\n\n"
             f"Secciones ya escritas:\n{other_sections}"
@@ -78,7 +85,7 @@ def summary_messages(facts: Facts, written: dict[Section, list[str]]) -> list[Ba
 
 
 def judge_messages(facts: Facts, text: str) -> list[BaseMessage]:
-    lines = [line for section in SECTION_HEADINGS for line in describe_section(facts, section)]
+    lines = [line for section in get_args(Section) for line in describe_section(facts, section)]
 
     return [
         SystemMessage(JUDGE_RULES),

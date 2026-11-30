@@ -16,6 +16,8 @@ from src.facts import Facts
 PATHWAY_PATTERN = re.compile(r"\b[A-Z0-9]+(?:_[A-Z0-9]+)+\b")
 GENE_PATTERN = re.compile(r"(?<![\w-])[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)*(?![\w-])")
 NUMBER_PATTERN = re.compile(r"(?<![\w.,])-?\d+(?:[.,]\d+)?(?:e-?\d+)?(?!\w)")
+LIST_PREFIX_PATTERN = re.compile(r"^\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+)")
+MARKDOWN_FORMAT_PATTERN = re.compile(r"\*\*|__|`|(?<!\w)\*(?!\w)")
 
 # Uppercase words that are not genes.
 NOT_GENES = {"GSEA", "NES", "FDR", "ADN", "ARN", "KEGG", "GO"}
@@ -49,43 +51,61 @@ class KnownContent:
         )
 
 
-def check_explanation(facts: Facts, sections: dict[Section, list[str]]) -> list[ExplanationError]:
+def check_explanation(facts: Facts, sections: dict[Section, str]) -> list[ExplanationError]:
     known = KnownContent.from_facts(facts)
-    items = [item for section_items in sections.values() for item in section_items]
 
-    invented = [error for item in items for error in _check_item(item, known)]
+    invented = [
+        error
+        for section, text in sections.items()
+        for line in text.splitlines()
+        if (stripped := line.strip())
+        for error in _check_item(stripped, known, section)
+    ]
 
-    return invented + _check_omissions(facts, "\n".join(items))
+    return invented + _check_omissions(facts, "\n".join(sections.values()))
 
 
-def errors_from_judge(report: JudgeReport, text: str) -> list[ExplanationError]:
+def errors_from_judge(report: JudgeReport, sections: dict[Section, str]) -> list[ExplanationError]:
     """The findings of the judge that can be trusted.
 
     A finding must quote the text. Omissions are the exception: they are always
     minor, because the code check decides which omissions matter.
     """
-
-    normalized_text = _collapse_spaces(text)
+    normalized = {sec: _normalize_for_match(body) for sec, body in sections.items()}
     errors = []
 
     for finding in report.findings:
         if finding.check == "completeness":
-            errors.append(_error("minor", finding.check, finding.message, None))
-        elif finding.excerpt and _collapse_spaces(finding.excerpt) in normalized_text:
-            errors.append(_error(finding.severity, finding.check, finding.message, finding.excerpt))
+            errors.append(_error("minor", finding.check, finding.message, None, finding.section))
+        elif finding.excerpt:
+            section = _find_excerpt_section(finding.excerpt, finding.section, normalized)
+            if section is not None:
+                errors.append(_error(finding.severity, finding.check, finding.message, finding.excerpt, section))
 
     return errors
 
 
-def _check_item(item: str, known: KnownContent) -> list[ExplanationError]:
+def _find_excerpt_section(
+    excerpt: str, hint: Section | None, normalized_sections: dict[Section, str]
+) -> Section | None:
+    needle = _normalize_for_match(excerpt)
+    order = ([hint] if hint in normalized_sections else []) + [
+        s for s in normalized_sections if s != hint
+    ]
+    return next((s for s in order if needle in normalized_sections[s]), None)
+
+
+def _check_item(item: str, known: KnownContent, section: Section) -> list[ExplanationError]:
     """Invented pathways, genes and numbers. Known ones are removed before each next search."""
 
     errors = []
 
     def report(check: ErrorCheck, message: str):
-        errors.append(_error("critical", check, message, item))
+        errors.append(_error("critical", check, message, item, section))
 
-    remaining = _remove_names(item.replace("\u2212", "-"), known.pathways | known.labels)
+    # Strip list markers (e.g. "1. ") so numbered bullets aren't flagged as unknown numbers.
+    cleaned = LIST_PREFIX_PATTERN.sub("", item).replace("\u2212", "-")
+    remaining = _remove_names(cleaned, known.pathways | known.labels)
 
     for name in sorted(set(PATHWAY_PATTERN.findall(remaining))):
         report("unknown_pathway", f"La ruta {name} no está en los datos.")
@@ -107,19 +127,29 @@ def _check_item(item: str, known: KnownContent) -> list[ExplanationError]:
 def _check_omissions(facts: Facts, text: str) -> list[ExplanationError]:
     """Every listed pathway and recurring gene is relevant."""
 
-    required: list[tuple[str, str, ErrorSeverity]] = [
-        ("la ruta", p["pathway_id"], "minor" if p["pattern"] == "specific" else "serious")
+    required: list[tuple[str, str, ErrorSeverity, Section]] = [
+        (
+            "la ruta",
+            p["pathway_id"],
+            "minor" if p["pattern"] == "specific" else "serious",
+            "similarities" if p["pattern"] == "same" else "differences",
+        )
         for p in facts["pathways"]
     ] + [
-        ("el gen", gene["gene"], "serious" if position < TOP_GENES else "minor")
+        (
+            "el gen",
+            gene["gene"],
+            "serious" if position < TOP_GENES else "minor",
+            "common_genes",
+        )
         for position, gene in enumerate(facts["recurring_genes"])
     ]
 
     missing = [entry for entry in required if not _contains_name(text, entry[1])]
 
     errors = [
-        _error(severity, "omission", f"No se menciona {kind} {name}.", None)
-        for kind, name, severity in missing
+        _error(severity, "omission", f"No se menciona {kind} {name}.", None, section)
+        for kind, name, severity, section in missing
     ]
 
     present = len(required) - len(missing)
@@ -131,9 +161,15 @@ def _check_omissions(facts: Facts, text: str) -> list[ExplanationError]:
 
 
 def _error(
-    severity: ErrorSeverity, check: ErrorCheck, message: str, excerpt: str | None
+    severity: ErrorSeverity,
+    check: ErrorCheck,
+    message: str,
+    excerpt: str | None,
+    section: Section | None = None,
 ) -> ExplanationError:
-    return ExplanationError(severity=severity, check=check, message=message, excerpt=excerpt)
+    return ExplanationError(
+        severity=severity, check=check, message=message, excerpt=excerpt, section=section
+    )
 
 
 def _name_pattern(name: str) -> str:
@@ -166,5 +202,5 @@ def _collect_numbers(value: Any) -> set[float]:
             return set()
 
 
-def _collapse_spaces(text: str) -> str:
-    return " ".join(text.split())
+def _normalize_for_match(text: str) -> str:
+    return " ".join(MARKDOWN_FORMAT_PATTERN.sub("", text).split())

@@ -4,16 +4,17 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from src.api.models.explanation_models import ErrorSeverity
-
-
-class SectionDraft(BaseModel):
-    items: list[str] = Field(description="Un punto por elemento, sin viñetas ni encabezados.")
+from src.api.models.explanation_models import ErrorSeverity, Section
 
 
 class JudgeFinding(BaseModel):
     # The order matters: the model explains the problem before grading it.
-    excerpt: str | None = Field(description="Fragmento literal del texto. Null si es una omisión.")
+    section: Section | None = Field(
+        description="Sección donde ocurre ('summary', 'similarities', 'differences', 'common_genes'), o null si es general."
+    )
+    excerpt: str | None = Field(
+        description="Frase corta literal del texto donde está el error (no el párrafo entero). Null si es una omisión."
+    )
     message: str = Field(description="El problema, en una frase en español.")
     check: Literal["groundedness", "consistency", "completeness"]
     severity: ErrorSeverity

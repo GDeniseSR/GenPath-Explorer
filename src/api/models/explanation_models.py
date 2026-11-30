@@ -80,7 +80,8 @@ class ExplanationError(BaseModel):
     severity: ErrorSeverity
     check: ErrorCheck
     message: str
-    excerpt: str | None  # The part of the text where it was found. None for omissions.
+    excerpt: str | None # The part of the text where it was found. None for omissions.
+    section: Section | None = None # The section where the error was found. None for general errors.
 
 
 class Verification(BaseModel):
