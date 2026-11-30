@@ -1,8 +1,12 @@
-import random
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Annotated
 
 import keyring
 import keyring.errors
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from src.api.loading import load_for_request
 from src.api.models.explanation_models import (
@@ -10,20 +14,28 @@ from src.api.models.explanation_models import (
     ApiKeyStateResponse,
     AvailableModelsResponse,
     CancelExplanationResponse,
+    ExplanationCancelled,
+    ExplanationFailure,
     ExplanationResponse,
     ExplanationSettings,
+    ProgressEvent,
     ProvidersResponse,
 )
 from src.app_context import AppContext
 from src.config import APP_SERVICE
 from src.database import Database
+from src.explanation.chat_models import create_chat_model
+from src.explanation.config import TIME_BUDGET_SECONDS
+from src.explanation.dependencies import ExplanationDependencies
 from src.explanation.llm_providers import (
     ALLOWED_PROVIDERS,
     AllowedProvider,
+    get_api_key,
     get_models,
     is_api_key_set,
 )
-from src.facts import build_facts
+from src.explanation.service import stream_explanation
+from src.facts import Facts, build_facts
 from src.filters import ComparisonFilters
 
 router = APIRouter(prefix="/explanation", tags=["explanation"])
@@ -31,92 +43,80 @@ router = APIRouter(prefix="/explanation", tags=["explanation"])
 SETTINGS_KEY = "explanation_settings"
 
 
-# Fixed example until the generator exists. Same sections as the prototype's template.
-DUMMY_EXPLANATION = """RESUMEN
-En Hallmark, 3 rutas son significativas en al menos un tipo (Tipo A, Tipo B, Tipo C): 1 con el mismo sentido en varios tipos, 1 con sentidos mezclados y 1 propia de un tipo.
-
-SIMILITUDES
-- Más parecidos: Tipo A y Tipo B (Jaccard con signo 0.67).
-- Myogenesis: suprimida en Tipo A -2.12, Tipo B -1.77, Tipo C -2.36. Genes comunes: 3 de 10 (30 %).
-
-DIFERENCIAS
-- TNFA signaling via NFKB: enriquecida en Tipo A +1.49, Tipo B +1.63 y suprimida en Tipo C -1.65.
-- Solo en Tipo A: Hypoxia (+1.84).
-
-GENES COMUNES
-- Myogenesis: GSN, APOD, DES.
-Son genes del borde de enriquecimiento, no medidas de expresión.
-
-LIMITACIONES
-- Ausente en una tabla no siempre significa sin cambio.
-- Es descriptivo: asociación no implica causalidad.
-"""
+EVENT_NAMES = {
+    ProgressEvent: "progress",
+    ExplanationResponse: "result",
+    ExplanationFailure: "failure",
+    ExplanationCancelled: "cancelled",
+}
 
 
-# Sample errors for testing the interface. Every excerpt is a piece of DUMMY_EXPLANATION.
-SAMPLE_ERRORS = [
-    {"severity": "critical", "check": "unknown_number",
-     "message": "La cifra -2.36 no aparece en los resultados del análisis.",
-     "excerpt": "-2.36"},
-    {"severity": "critical", "check": "unknown_gene",
-     "message": "El gen APOD no aparece en el core_enrichment de la ruta Myogenesis.",
-     "excerpt": "GSN, APOD, DES"},
-    {"severity": "critical", "check": "unknown_pathway",
-     "message": "La ruta Hypoxia no está entre las rutas significativas de este análisis.",
-     "excerpt": "Hypoxia (+1.84)"},
-    {"severity": "serious", "check": "consistency",
-     "message": "El resumen cuenta una ruta mixta, pero el detalle la describe como sentido opuesto.",
-     "excerpt": "1 con sentidos mezclados"},
-    {"severity": "serious", "check": "groundedness",
-     "message": "La afirmación no está respaldada por los datos de similitud.",
-     "excerpt": "Más parecidos: Tipo A y Tipo B"},
-    {"severity": "minor", "check": "omission",
-     "message": "No se menciona el gen IRF7, que aparece en 3 rutas de 4 tipos celulares.",
-     "excerpt": None},
-    {"severity": "minor", "check": "completeness",
-     "message": "Faltan los tipos celulares sin rutas significativas.",
-     "excerpt": None},
-    {"severity": "minor", "check": "consistency",
-     "message": "Formulación poco clara: no indica sobre qué se calcula el porcentaje.",
-     "excerpt": "Genes comunes: 3 de 10 (30 %)"},
-]
-
-JUDGE_CHECKS = ("groundedness", "consistency", "completeness")
+@dataclass(frozen=True)
+class PreparedExplanation:
+    facts: Facts
+    data_version: int
+    dependencies: ExplanationDependencies
 
 
-def random_verification() -> dict:
-    """A random verification result, only to test the interface. Remove it with the dummy text."""
+def load_settings(database: Database) -> ExplanationSettings:
+    saved = database.get_preference(SETTINGS_KEY)
+    return ExplanationSettings.model_validate(saved) if saved else ExplanationSettings()
 
-    errors = random.sample(SAMPLE_ERRORS, k=random.randint(0, len(SAMPLE_ERRORS)))
-    verified = not any(error["severity"] in ("critical", "serious") for error in errors)
 
-    return {
-        "verified": verified,
-        # Unverified texts have used all the corrections (modulo-explicacion.md).
-        "corrections_used": random.randint(0, 2) if verified else 2,
-        "judge_used": any(error["check"] in JUDGE_CHECKS for error in errors) or random.random() < 0.5,
-        "errors": errors,
-    }
+def prepare_explanation(
+    request: Request, dataset_id: int, filters: ComparisonFilters, refresh: bool = True
+) -> PreparedExplanation:
+    """Everything that can fail with a normal HTTP error, before the stream starts.
 
-@router.post("/{dataset_id}")
-def get_explanation(request: Request, dataset_id: int, filters: ComparisonFilters, refresh: bool = True) -> ExplanationResponse:
-    """Dummy for now: the facts are real, the text is a fixed example and nothing is verified."""
+    refresh is not used yet: it is for the cache.
+    """
+
+    context: AppContext = request.app.state.context
 
     data_version, cell_types = load_for_request(
         request, dataset_id, filters.collection, filters.cell_types, filters
     )
 
-    return {
-        "data_version": data_version,
-        "text": DUMMY_EXPLANATION,
-        "verification": random_verification(),
-        "facts": build_facts(filters, cell_types),
-    }
+    settings = load_settings(context.database)
+    if settings.generator is None:
+        raise HTTPException(status_code=422, detail="Choose a generator model.")
+
+    judge = settings.judge if settings.use_judge else None
+
+    for choice in (settings.generator, judge):
+        if choice is not None:
+            get_api_key(choice.provider)  # Raises if the key is missing.
+
+    dependencies = ExplanationDependencies(
+        generator=settings.generator,
+        judge=judge,
+        create_model=create_chat_model,
+        deadline=time.monotonic() + TIME_BUDGET_SECONDS,
+        cancelled=context.explanation_runs.start(dataset_id),
+    )
+
+    return PreparedExplanation(build_facts(filters, cell_types), data_version, dependencies)
+
+
+@router.post("/{dataset_id}", response_class=EventSourceResponse)
+def get_explanation(
+    prepared: Annotated[PreparedExplanation, Depends(prepare_explanation)],
+) -> Iterable[ServerSentEvent]:
+    """Server-sent events: "progress" ones, then "result", "failure" or "cancelled"."""
+
+    events = stream_explanation(prepared.facts, prepared.data_version, prepared.dependencies)
+
+    for event in events:
+        yield ServerSentEvent(event=EVENT_NAMES[type(event)], data=event)
 
 
 @router.post("/{dataset_id}/cancel")
-def cancel_explanation(dataset_id: int) -> CancelExplanationResponse:
-    """Placeholder endpoint for cancelling an explanation."""
+def cancel_explanation(request: Request, dataset_id: int) -> CancelExplanationResponse:
+    """The explanation stops before its next step. A call already sent is not interrupted."""
+
+    context: AppContext = request.app.state.context
+    context.explanation_runs.cancel(dataset_id)
+
     return {
         "dataset_id": dataset_id,
         "status": "cancellation_requested",
@@ -188,9 +188,7 @@ def delete_api_key(request: Request, provider: AllowedProvider) -> ApiKeyStateRe
 
 @router.get("/settings")
 def get_settings(request: Request) -> ExplanationSettings:
-    database: Database = request.app.state.context.database
-    saved = database.get_preference(SETTINGS_KEY)
-    return ExplanationSettings.model_validate(saved) if saved else ExplanationSettings()
+    return load_settings(request.app.state.context.database)
 
 
 @router.put("/settings")
@@ -199,8 +197,7 @@ def update_settings(request: Request, settings: ExplanationSettings) -> Explanat
 
     context: AppContext = request.app.state.context
 
-    saved_raw = context.database.get_preference(SETTINGS_KEY)
-    saved = ExplanationSettings.model_validate(saved_raw) if saved_raw else ExplanationSettings()
+    saved = load_settings(context.database)
 
     for role, choice in (("generator", settings.generator), ("judge", settings.judge)):
         if choice is None or choice == getattr(saved, role):

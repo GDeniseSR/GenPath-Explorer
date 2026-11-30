@@ -1,0 +1,150 @@
+"""The explanation graph: generate, check, judge and finalize.
+
+The generate step is injected (see generation.py). Code checks its result and,
+optionally, a judge model reviews it. There is no correction step yet.
+"""
+
+import operator
+from typing import Annotated, Literal
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+
+from src.api.models.explanation_models import (
+    ExplanationError,
+    ExplanationFailure,
+    ExplanationResponse,
+    ProgressEvent,
+    TimeLimitReport,
+    Verification,
+)
+from src.explanation import config
+from src.explanation.chat_models import ModelCallError, OutOfTimeError, ask_model
+from src.explanation.checks import check_explanation, errors_from_judge
+from src.explanation.dependencies import ExplanationDependencies, NodeRuntime
+from src.explanation.generation import GenerationOutput, Writer
+from src.explanation.prompts import judge_messages
+from src.explanation.schemas import JudgeReport
+from src.explanation.sections import complete_sections, render_text
+from src.facts import Facts
+
+# Problems of the judge that the user must know about. The others only turn the judge off.
+REPORTED_JUDGE_ERRORS = ("rate_limit", "auth", "bad_request")
+
+
+class ExplanationState(GenerationOutput):
+    # Input.
+    facts: Facts
+    data_version: int
+
+    # Written by the nodes after the generation.
+    errors: Annotated[list[ExplanationError], operator.add]
+    judge_timed_out: bool
+    judge_used: bool
+    result: ExplanationResponse | ExplanationFailure
+
+
+# ------------------------------------------------------------------ nodes
+
+def check(state: ExplanationState, runtime: NodeRuntime) -> dict:
+    runtime.context.stop_if_cancelled()
+
+    sections = complete_sections(state["facts"], state["sections"])
+    return {"errors": check_explanation(state["facts"], sections)}
+
+
+def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
+    dependencies = runtime.context
+    dependencies.stop_if_cancelled()
+
+    if dependencies.judge is None or not state["sections"] or state["model_errors"]:
+        return {"judge_used": False}
+
+    runtime.stream_writer(ProgressEvent(step="judging"))
+
+    sections = complete_sections(state["facts"], state["sections"])
+    text = render_text(state["facts"], sections)
+
+    try:
+        report = ask_model(
+            dependencies.judge,
+            JudgeReport,
+            judge_messages(state["facts"], text),
+            create_model=dependencies.create_model,
+            timeout_seconds=config.JUDGE_TIMEOUT_SECONDS,
+            deadline=dependencies.deadline,
+        )
+    except OutOfTimeError:
+        return {"judge_used": False, "judge_timed_out": True}
+    except ModelCallError as error:
+        reported = error.kind in REPORTED_JUDGE_ERRORS
+        return {"judge_used": False, "model_errors": [error.report("judge")] if reported else []}
+
+    return {"judge_used": True, "errors": errors_from_judge(report, text)}
+
+
+def finalize(state: ExplanationState, runtime: NodeRuntime) -> dict:
+    runtime.context.stop_if_cancelled()
+
+    sections = complete_sections(state["facts"], state["sections"])
+    response = ExplanationResponse(
+        data_version=state["data_version"],
+        text=render_text(state["facts"], sections),
+        verification=Verification(
+            verified=not any(e.severity in ("critical", "serious") for e in state["errors"]),
+            judge_used=state["judge_used"],
+            corrections_used=0,
+            errors=state["errors"],
+        ),
+        facts=state["facts"],
+        time_limit=_time_limit_report(state),
+    )
+
+    if not state["model_errors"]:
+        return {"result": response}
+
+    failure = ExplanationFailure(
+        error=state["model_errors"][0],
+        partial=response if state["sections"] else None,
+    )
+    return {"result": failure}
+
+
+# ------------------------------------------------------------------ graph
+
+def needs_generation(state: ExplanationState) -> Literal["generate", "check"]:
+    """No model is called when there are no pathways to explain."""
+
+    return "generate" if state["facts"]["pathways"] else "check"
+
+
+def build_explanation_graph(writer: Writer) -> CompiledStateGraph:
+    builder = StateGraph(ExplanationState, context_schema=ExplanationDependencies)
+
+    builder.add_node("generate", writer)
+    builder.add_node("check", check)
+    builder.add_node("judge", judge)
+    builder.add_node("finalize", finalize)
+
+    builder.add_conditional_edges(START, needs_generation)
+    builder.add_edge("generate", "check")
+    builder.add_edge("check", "judge")
+    builder.add_edge("judge", "finalize")
+    builder.add_edge("finalize", END)
+
+    return builder.compile()
+
+
+# ------------------------------------------------------------------ helpers
+
+def _time_limit_report(state: ExplanationState) -> TimeLimitReport | None:
+    timed_out_sections = state["timed_out_sections"]
+    judge_timed_out = state.get("judge_timed_out", False)
+
+    if not timed_out_sections and not judge_timed_out:
+        return None
+
+    return TimeLimitReport(
+        sections_filled_by_code=timed_out_sections,
+        judge_timed_out=judge_timed_out,
+    )

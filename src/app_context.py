@@ -1,6 +1,7 @@
 from typing import Any
 
 from src.database import Database
+from src.explanation.cancellation import ExplanationRuns
 from src.gene_annotations import GeneAnnotations
 
 
@@ -12,3 +13,5 @@ class AppContext:
         self.models_cache: dict[str, list[dict[str, Any]]] = {}
 
         self.gene_annotations: GeneAnnotations = gene_annotations
+
+        self.explanation_runs = ExplanationRuns()

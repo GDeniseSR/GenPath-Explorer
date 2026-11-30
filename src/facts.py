@@ -17,11 +17,10 @@ from src.analysis import (
     find_recurring_genes,
     significant_rows_of,
 )
+from src.explanation import config
 from src.filters import AnalysisFilters
 from src.pathways import SignificanceSource
 
-# A gene is only a fact if, in at least one cell type, it is in this many significant pathways.
-MIN_PATHWAYS_IN_CELL_TYPE = 2
 
 class CellTypeFacts(TypedDict):
     name: str
@@ -46,15 +45,19 @@ class PathwayFacts(TypedDict):
     pathway_id: str
     pattern: Pattern
     cell_types: list[PathwayCellTypeFacts]
-    common_genes: list[str] | None  # None when the overlap cannot be computed
+    common_genes: list[str] | None  # None when the overlap cannot be computed. Capped.
+    common_gene_count: int | None  # Before the cap.
     pct_common_over_union: int | None
 
 class RecurringGeneFacts(TypedDict):
     gene: str
     cell_type_count: int
-    pathway_count: int
-    cell_types: list[str]
-    pathways: list[str]
+    pathway_count: int  # All of them, also those not listed.
+    appears_in: dict[str, list[str]]  # Listed pathways by cell type.
+
+class OmittedFacts(TypedDict):
+    pathways: int
+    recurring_genes: int
 
 class Facts(TypedDict):
     collection: str
@@ -63,11 +66,52 @@ class Facts(TypedDict):
     similarity: list[SimilarityFacts]
     pathways: list[PathwayFacts]
     recurring_genes: list[RecurringGeneFacts]
+    omitted: OmittedFacts  # Left out by the caps.
 
 
-def is_relevant_gene(gene: dict[str, Any]) -> bool:
-    pathways_per_cell_type = Counter(appearance["cell_type"] for appearance in gene["appearances"])
-    return max(pathways_per_cell_type.values()) >= MIN_PATHWAYS_IN_CELL_TYPE
+def is_recurring_gene(gene: dict[str, Any]) -> bool:
+    return (
+        gene["pathway_count"] >= config.MIN_RECURRING_PATHWAYS
+        and gene["cell_type_count"] >= config.MIN_RECURRING_CELL_TYPES
+    )
+
+
+def pattern_strength(pattern: dict[str, Any]) -> tuple:
+    """Sort key: more cell types first, then higher mean |NES|."""
+
+    return -len(pattern["cell_types"]), -pattern["mean_abs_nes"], pattern["pathway_id"]
+
+
+def take_turns_by_cell_type(patterns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The strongest specific pathway of each cell type, then the second of each, and so on."""
+
+    seen: Counter[str] = Counter()
+    turns: dict[str, int] = {}
+
+    for pattern in sorted(patterns, key=pattern_strength):
+        cell_type = pattern["cell_types"][0]["cell_type"]
+        turns[pattern["pathway_id"]] = seen[cell_type]
+        seen[cell_type] += 1
+
+    return sorted(patterns, key=lambda p: (turns[p["pathway_id"]], pattern_strength(p)))
+
+
+def select_patterns(patterns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """At most MAX_PATHWAYS, ordered by pathway id.
+
+    Priority: different directions, then same direction, then specific ones.
+    """
+
+    def with_pattern(*names: Pattern) -> list[dict[str, Any]]:
+        return [pattern for pattern in patterns if pattern["pattern"] in names]
+
+    ranked = [
+        *sorted(with_pattern("opposite", "mixed"), key=pattern_strength),
+        *sorted(with_pattern("same"), key=pattern_strength),
+        *take_turns_by_cell_type(with_pattern("specific")),
+    ]
+
+    return sorted(ranked[:config.MAX_PATHWAYS], key=lambda pattern: pattern["pathway_id"])
 
 
 def round_nes(value: float) -> float:
@@ -115,12 +159,18 @@ def similarity_facts(cell_types: list[CellType]) -> list[SimilarityFacts]:
     ]
 
 
-def pathway_facts(cell_types: list[CellType]) -> list[PathwayFacts]:
+def pathway_facts(
+    cell_types: list[CellType], patterns: list[dict[str, Any]], genes: list[dict[str, Any]]
+) -> list[PathwayFacts]:
+    """genes is the ranking of find_recurring_genes: common genes are listed in that order."""
+
+    gene_ranks = {gene["gene"]: rank for rank, gene in enumerate(genes)}
     facts: list[PathwayFacts] = []
 
-    for pattern in find_patterns(cell_types):
+    for pattern in patterns:
         significant = significant_rows_of(cell_types, pattern["pathway_id"])
         common = common_genes([row for _, row in significant])
+        ranked = sorted(common["intersection"], key=gene_ranks.__getitem__) if common else None
 
         facts.append({
             "pathway_id": pattern["pathway_id"],
@@ -134,33 +184,54 @@ def pathway_facts(cell_types: list[CellType]) -> list[PathwayFacts]:
                 }
                 for entry in pattern["cell_types"]
             ],
-            "common_genes": common["intersection"] if common else None,
+            "common_genes": None if ranked is None else ranked[:config.MAX_COMMON_GENES],
+            "common_gene_count": None if ranked is None else len(ranked),
             "pct_common_over_union": round_percent(common["pct_union"]) if common else None,
         })
 
     return facts
 
 
-def recurring_gene_facts(cell_types: list[CellType]) -> list[RecurringGeneFacts]:
-    return [
-        {
+def recurring_gene_facts(
+    genes: list[dict[str, Any]], listed_pathways: set[str]
+) -> list[RecurringGeneFacts]:
+    facts: list[RecurringGeneFacts] = []
+
+    for gene in genes:
+        appears_in: dict[str, set[str]] = {}
+
+        for appearance in gene["appearances"]:
+            if appearance["pathway_id"] in listed_pathways:
+                appears_in.setdefault(appearance["cell_type"], set()).add(appearance["pathway_id"])
+
+        facts.append({
             "gene": gene["gene"],
             "cell_type_count": gene["cell_type_count"],
             "pathway_count": gene["pathway_count"],
-            "cell_types": sorted({appearance["cell_type"] for appearance in gene["appearances"]}),
-            "pathways": sorted({appearance["pathway_id"] for appearance in gene["appearances"]}),
-        }
-        for gene in find_recurring_genes(cell_types)
-        if is_relevant_gene(gene)
-    ]
+            "appears_in": {name: sorted(ids) for name, ids in sorted(appears_in.items())},
+        })
+
+    return facts
 
 
 def build_facts(filters: AnalysisFilters, cell_types: list[CellType]) -> Facts:
+    patterns = find_patterns(cell_types)
+    listed_patterns = select_patterns(patterns)
+    genes = find_recurring_genes(cell_types)
+    recurring_genes = [gene for gene in genes if is_recurring_gene(gene)]
+    listed_genes = recurring_genes[:config.MAX_RECURRING_GENES]
+
     return {
         "collection": filters.collection,
         "filters": filters.model_dump(exclude={"collection", "cell_types"}),
         "cell_types": cell_type_facts(cell_types),
         "similarity": similarity_facts(cell_types),
-        "pathways": pathway_facts(cell_types),
-        "recurring_genes": recurring_gene_facts(cell_types),
+        "pathways": pathway_facts(cell_types, listed_patterns, genes),
+        "recurring_genes": recurring_gene_facts(
+            listed_genes, {pattern["pathway_id"] for pattern in listed_patterns}
+        ),
+        "omitted": {
+            "pathways": len(patterns) - len(listed_patterns),
+            "recurring_genes": len(recurring_genes) - len(listed_genes),
+        },
     }

@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field, SecretStr, model_validator
 
 from src.explanation.config import MAX_CORRECTIONS
 from src.explanation.llm_providers import AllowedProvider
+from src.explanation.sections import Section
 
 
 class ProvidersResponse(BaseModel):
@@ -90,11 +91,47 @@ class Verification(BaseModel):
     errors: list[ExplanationError]  # The errors of the final text, minor ones included.
 
 
+class TimeLimitReport(BaseModel):
+    """The time ran out. The explanation is still complete and usable."""
+
+    sections_filled_by_code: list[Section]  # Listed from the facts, not written by the model.
+    judge_timed_out: bool  # The text was not reviewed by the judge.
+
+
 class ExplanationResponse(BaseModel):
     data_version: int
     text: str
     verification: Verification
     facts: dict[str, Any]  # What the model was allowed to use.
+    time_limit: TimeLimitReport | None = None  # None when there was enough time.
+
+
+# ------------------------------------------------------------------- events
+
+
+class ProgressEvent(BaseModel):
+    step: Literal["generating", "judging"]
+    section: Section | None = None  # The section being generated.
+
+
+ModelErrorKind = Literal["rate_limit", "unavailable", "invalid_output", "auth", "bad_request"]
+
+
+class ProviderError(BaseModel):
+    kind: ModelErrorKind
+    role: Literal["generator", "judge"]
+    provider: AllowedProvider
+    model_id: str
+    message: str
+
+
+class ExplanationFailure(BaseModel):
+    error: ProviderError
+    partial: ExplanationResponse | None  # None if no section was generated.
+
+
+class ExplanationCancelled(BaseModel):
+    status: Literal["cancelled"] = "cancelled"
 
 
 class CancelExplanationResponse(BaseModel):
