@@ -1,39 +1,73 @@
-"""Limits of the explanation module. A cap set to None is not applied."""
+"""Limits and tuning constants for the explanation module. A cap set to None is not applied."""
 
+# Maximum number of automatic repair passes allowed per explanation.
 MAX_CORRECTIONS = 2
 
-# What the models receive (see facts.py).
+# Maximum number of pathways included in the facts sent to the models (None = no cap).
 MAX_PATHWAYS: int | None = 25
+
+# Maximum number of common genes listed per pathway in the facts (None = no cap).
 MAX_COMMON_GENES: int | None = 5
+
+# Maximum number of recurring genes included in the facts sent to the models (None = no cap).
 MAX_RECURRING_GENES: int | None = 10
 
-# A gene is "recurring" with at least this many pathways and cell types.
+# Minimum number of significant pathways a gene must appear in to qualify as "recurring".
 MIN_RECURRING_PATHWAYS = 3
+
+# Minimum number of distinct cell types a gene must appear in to qualify as "recurring".
 MIN_RECURRING_CELL_TYPES = 2
 
-# Time, in seconds.
+# Total end-to-end wall-clock time budget (in seconds) for generating and judging an explanation.
 TIME_BUDGET_SECONDS = 60
+
+# Per-request timeout (in seconds) for a single-section generator call.
 GENERATOR_TIMEOUT_SECONDS = 30
+
+# Per-request timeout (in seconds) when generating all sections in a single call (e.g. Groq).
 FULL_GENERATOR_TIMEOUT_SECONDS = 35
+
+# Per-request timeout (in seconds) for the judge review call.
 JUDGE_TIMEOUT_SECONDS = 20
-MIN_CALL_SECONDS = 10  # A call is not started with less time than this left.
+
+# Minimum remaining time budget (in seconds) required to start a new model call or wait for a retry.
+MIN_CALL_SECONDS = 10
+
+# Base wait time (in seconds) before retrying an invalid/truncated answer or starting backoff.
 RETRY_WAIT_SECONDS = 2
+
+# Maximum retry attempts on the same model for transient errors ("rate_limit" and "unavailable").
 MAX_TRANSIENT_RETRIES = 2
+
+# Upper bound (in seconds) for exponential backoff waits between transient-error retries.
 MAX_BACKOFF_SECONDS = 8.0
 
-MAX_OUTPUT_TOKENS = 2500  # Reasoning included. Doubled to retry an invalid answer.
+# Default output token cap (including reasoning tokens) when no task-specific limit is passed.
+# Doubled once when retrying an "invalid_output" (e.g. truncated) response.
+MAX_OUTPUT_TOKENS = 2500
+
+# Per-section output token caps (including reasoning tokens) for by-section generation.
 SECTION_OUTPUT_TOKENS: dict[str, int] = {
     "summary": 800,
     "similarities": 1200,
     "differences": 1800,
     "common_genes": 1200,
 }
+
+# Output token cap (including reasoning tokens) when generating all 4 sections in one structured call.
 FULL_OUTPUT_TOKENS = 3200
+
+# Output token cap (including reasoning tokens) for the judge review call.
 JUDGE_OUTPUT_TOKENS = 4000
 
-MAX_PARALLEL_CALLS = 3  # 1 writes the sections one after another.
+# Maximum number of body sections generated concurrently in by-section mode (1 = sequential).
+MAX_PARALLEL_CALLS = 3
+
+# Provider error kinds that trigger falling back to an alternative model/provider.
 FALLBACK_ERROR_KINDS = ("rate_limit", "unavailable", "invalid_output")
 
-# MLflow traces of every explanation (see tracing.py).
+# Whether to record LangChain/LangGraph runs as MLflow traces when mlflow is installed.
 TRACING_ENABLED = True
+
+# Name of the MLflow experiment where explanation traces are stored.
 MLFLOW_EXPERIMENT = "explanations"

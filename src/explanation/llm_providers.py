@@ -28,10 +28,13 @@ FALLBACK_PROVIDER: dict[AllowedProvider, AllowedProvider] = {
     "groq": "gemini",
 }
 
+# We do not fall back to gemini-flash-latest or gemini-4-hydrogen because of their small rate limits.
+GEMINI_FALLBACK_MODEL = "gemini-flash-lite-latest"
+
 DEFAULT_FALLBACK_MODELS: dict[AllowedProvider, dict[Literal["generator", "judge"], str]] = {
     "gemini": {
-        "generator": "gemini-flash-latest",
-        "judge": "gemini-flash-lite-latest",
+        "generator": GEMINI_FALLBACK_MODEL,
+        "judge": GEMINI_FALLBACK_MODEL,
     },
     "groq": {
         "generator": "openai/gpt-oss-120b",
@@ -42,6 +45,21 @@ DEFAULT_FALLBACK_MODELS: dict[AllowedProvider, dict[Literal["generator", "judge"
 
 def get_generation_mode(provider: AllowedProvider) -> GenerationMode:
     return PROVIDER_GENERATION_MODE[provider]
+
+
+def same_provider_fallback_model(provider: AllowedProvider, model_id: str) -> str | None:
+    """Alternative model on the same provider, or None if there is no suitable fallback."""
+
+    match provider:
+        case "gemini":
+            # Do not fall back to gemini-flash-latest or gemini-4-hydrogen because of their small rate limits.
+            return None if model_id == GEMINI_FALLBACK_MODEL else GEMINI_FALLBACK_MODEL
+        case "groq":
+            if model_id == "openai/gpt-oss-120b":
+                return "openai/gpt-oss-20b"
+            if model_id == "openai/gpt-oss-20b":
+                return "openai/gpt-oss-120b"
+            return "openai/gpt-oss-20b"
 
 
 def is_api_key_set(provider: AllowedProvider) -> bool:

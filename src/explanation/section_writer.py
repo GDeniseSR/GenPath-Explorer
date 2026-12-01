@@ -5,7 +5,7 @@ import time
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableLambda
 
-from src.api.models.explanation_models import ModelChoice, ProgressEvent
+from src.api.models.explanation_models import FallbackEvent, ModelChoice, ProgressEvent
 from src.explanation import config
 from src.explanation.dependencies import ExplanationDependencies, NodeRuntime
 from src.explanation.generation import (
@@ -24,17 +24,12 @@ BODY_SECTIONS: tuple[Section, ...] = ("similarities", "differences", "common_gen
 
 def write_explanation(state: GenerationInput, runtime: NodeRuntime) -> GenerationOutput:
     dependencies = runtime.context
-    mode = get_generation_mode(dependencies.generator.provider)
+    result, failed_section = _run_attempt(state, runtime, dependencies.generator)
 
-    if mode == "single_call":
-        result = write_full(state, runtime, choice=dependencies.generator)
-    else:
-        result = write_by_section(state, runtime, choice=dependencies.generator)
+    if not _should_fallback(result, dependencies):
+        return result
 
-    if _should_fallback(result, dependencies):
-        return _run_fallback(state, runtime, result)
-
-    return result
+    return _run_fallback(state, runtime, result, failed_section)
 
 
 def write_full(
@@ -69,6 +64,19 @@ def write_by_section(
     choice: ModelChoice | None = None,
     existing_sections: dict[Section, str] | None = None,
 ) -> GenerationOutput:
+    output, _ = _write_by_section(
+        state, runtime, choice=choice, existing_sections=existing_sections
+    )
+    return output
+
+
+def _write_by_section(
+    state: GenerationInput,
+    runtime: NodeRuntime,
+    *,
+    choice: ModelChoice | None = None,
+    existing_sections: dict[Section, str] | None = None,
+) -> tuple[GenerationOutput, Section | None]:
     facts = state["facts"]
     prior = existing_sections or {}
 
@@ -80,19 +88,24 @@ def write_by_section(
     ]
 
     if sections_with_data:
-        body = merge_outputs(
-            RunnableLambda(write_body_section).batch(
-                sections_with_data, config={"max_concurrency": config.MAX_PARALLEL_CALLS}
-            )
+        results = RunnableLambda(write_body_section).batch(
+            sections_with_data, config={"max_concurrency": config.MAX_PARALLEL_CALLS}
         )
+        failed_body = [
+            section
+            for section, output in zip(sections_with_data, results)
+            if output["model_errors"]
+        ]
+        body = merge_outputs(results)
     else:
-        body = GenerationOutput(sections={}, model_errors=[], timed_out_sections=[])
+        failed_body = []
+        body = GenerationOutput(sections={}, model_errors=[], timed_out_sections=[], fallbacks=[])
 
     if body["model_errors"]:  # A failed section ends the generation.
-        return body
+        return body, (failed_body[0] if len(failed_body) == 1 else None)
 
     if "summary" in prior:
-        return body
+        return body, None
 
     merged_body_sections = {**prior, **body["sections"]}
     summary = _write_section(
@@ -101,7 +114,35 @@ def write_by_section(
         runtime,
         choice=choice,
     )
-    return merge_outputs([body, summary])
+    failed_section: Section | None = "summary" if summary["model_errors"] else None
+    return merge_outputs([body, summary]), failed_section
+
+
+def _run_attempt(
+    state: GenerationInput,
+    runtime: NodeRuntime,
+    choice: ModelChoice,
+    existing_sections: dict[Section, str] | None = None,
+) -> tuple[GenerationOutput, Section | None]:
+    facts = state["facts"]
+    prior = existing_sections or {}
+    missing_body = [
+        name for name in BODY_SECTIONS if describe_section(facts, name) and name not in prior
+    ]
+
+    if prior and not missing_body and "summary" not in prior:
+        summary = _write_section(
+            "summary",
+            summary_messages(facts, prior),
+            runtime,
+            choice=choice,
+        )
+        return summary, ("summary" if summary["model_errors"] else None)
+
+    if get_generation_mode(choice.provider) == "single_call":
+        return write_full(state, runtime, choice=choice), None
+
+    return _write_by_section(state, runtime, choice=choice, existing_sections=prior)
 
 
 def _write_section(
@@ -132,7 +173,7 @@ def _read_full_draft(draft: FullExplanationDraft) -> dict[Section, str]:
 
 
 def _should_fallback(result: GenerationOutput, dependencies: ExplanationDependencies) -> bool:
-    if dependencies.fallback_generator is None or not result["model_errors"]:
+    if not dependencies.fallback_generators or not result["model_errors"]:
         return False
 
     if result["model_errors"][0].kind not in config.FALLBACK_ERROR_KINDS:
@@ -145,37 +186,45 @@ def _run_fallback(
     state: GenerationInput,
     runtime: NodeRuntime,
     failed: GenerationOutput,
+    failed_section: Section | None,
 ) -> GenerationOutput:
-    fallback_choice = runtime.context.fallback_generator
-    assert fallback_choice is not None
+    dependencies = runtime.context
+    merged_sections = dict(failed["sections"])
+    fallbacks: list[FallbackEvent] = []
+    last_result = failed
+    current_failed_section = failed_section
 
-    facts = state["facts"]
-    existing = failed["sections"]
-    missing_body = [
-        name for name in BODY_SECTIONS if describe_section(facts, name) and name not in existing
-    ]
+    for fallback_choice in dependencies.fallback_generators:
+        if not _should_fallback(last_result, dependencies):
+            break
 
-    if not missing_body and "summary" not in existing:
-        fallback_result = _write_section(
-            "summary",
-            summary_messages(facts, existing),
-            runtime,
-            choice=fallback_choice,
+        err = last_result["model_errors"][0]
+        event = FallbackEvent(
+            step="generating",
+            section=current_failed_section,
+            reason=err.kind,
+            message=err.message,
+            from_model=ModelChoice(provider=err.provider, model_id=err.model_id),
+            to_model=fallback_choice,
         )
-    elif get_generation_mode(fallback_choice.provider) == "single_call":
-        fallback_result = write_full(state, runtime, choice=fallback_choice)
-    else:
-        fallback_result = write_by_section(
-            state, runtime, choice=fallback_choice, existing_sections=existing
-        )
+        runtime.stream_writer(event)
+        fallbacks.append(event)
 
-    merged_sections = {**existing, **fallback_result["sections"]}
+        last_result, current_failed_section = _run_attempt(
+            state, runtime, fallback_choice, existing_sections=merged_sections
+        )
+        merged_sections.update(last_result["sections"])
+
+        if not last_result["model_errors"]:
+            break
+
     timed_out = [
-        section for section in fallback_result["timed_out_sections"] if section not in merged_sections
+        section for section in last_result["timed_out_sections"] if section not in merged_sections
     ]
 
     return GenerationOutput(
         sections=merged_sections,
-        model_errors=fallback_result["model_errors"],
+        model_errors=last_result["model_errors"],
         timed_out_sections=timed_out,
+        fallbacks=fallbacks,
     )

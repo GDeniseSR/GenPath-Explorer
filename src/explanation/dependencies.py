@@ -19,8 +19,8 @@ class ExplanationDependencies:
     create_model: ModelFactory
     deadline: float  # A time.monotonic() value.
     cancelled: threading.Event
-    fallback_generator: ModelChoice | None = None
-    fallback_judge: ModelChoice | None = None
+    fallback_generators: tuple[ModelChoice, ...] = ()
+    fallback_judges: tuple[ModelChoice, ...] = ()
 
     def stop_if_cancelled(self):
         if self.cancelled.is_set():

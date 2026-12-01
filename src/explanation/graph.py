@@ -15,6 +15,7 @@ from src.api.models.explanation_models import (
     ExplanationError,
     ExplanationFailure,
     ExplanationResponse,
+    FallbackEvent,
     ModelChoice,
     ProgressEvent,
     TimeLimitReport,
@@ -81,31 +82,56 @@ def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
             cancelled=dependencies.cancelled,
         )
 
+    fallbacks: list[FallbackEvent] = []
+    current_choice = dependencies.judge
+    report: JudgeReport | None = None
+
     try:
-        report = call_judge(dependencies.judge)
+        report = call_judge(current_choice)
     except OutOfTimeError:
         return {"judge_used": False, "judge_timed_out": True}
     except ModelCallError as error:
-        if (
-            dependencies.fallback_judge is not None
-            and error.kind in config.FALLBACK_ERROR_KINDS
-            and dependencies.deadline - time.monotonic() >= config.MIN_CALL_SECONDS
-        ):
-            try:
-                report = call_judge(dependencies.fallback_judge)
-            except OutOfTimeError:
-                return {"judge_used": False, "judge_timed_out": True}
-            except ModelCallError as fallback_error:
-                reported = fallback_error.kind in REPORTED_JUDGE_ERRORS
-                return {
-                    "judge_used": False,
-                    "model_errors": [fallback_error.report("judge")] if reported else [],
-                }
-        else:
-            reported = error.kind in REPORTED_JUDGE_ERRORS
-            return {"judge_used": False, "model_errors": [error.report("judge")] if reported else []}
+        last_error = error
+        for fallback_choice in dependencies.fallback_judges:
+            if (
+                last_error.kind not in config.FALLBACK_ERROR_KINDS
+                or dependencies.deadline - time.monotonic() < config.MIN_CALL_SECONDS
+            ):
+                break
 
-    return {"judge_used": True, "errors": errors_from_judge(report, sections)}
+            event = FallbackEvent(
+                step="judging",
+                section=None,
+                reason=last_error.kind,
+                message=last_error.report("judge").message,
+                from_model=current_choice,
+                to_model=fallback_choice,
+            )
+            runtime.stream_writer(event)
+            fallbacks.append(event)
+            current_choice = fallback_choice
+
+            try:
+                report = call_judge(fallback_choice)
+                break
+            except OutOfTimeError:
+                return {"judge_used": False, "judge_timed_out": True, "fallbacks": fallbacks}
+            except ModelCallError as fallback_error:
+                last_error = fallback_error
+
+        if report is None:
+            reported = last_error.kind in REPORTED_JUDGE_ERRORS
+            return {
+                "judge_used": False,
+                "model_errors": [last_error.report("judge")] if reported else [],
+                "fallbacks": fallbacks,
+            }
+
+    return {
+        "judge_used": True,
+        "errors": errors_from_judge(report, sections),
+        "fallbacks": fallbacks,
+    }
 
 
 def finalize(state: ExplanationState, runtime: NodeRuntime) -> dict:
@@ -123,6 +149,7 @@ def finalize(state: ExplanationState, runtime: NodeRuntime) -> dict:
         ),
         facts=state["facts"],
         time_limit=_time_limit_report(state),
+        fallbacks=state.get("fallbacks", []),
     )
 
     if not state["model_errors"]:

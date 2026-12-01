@@ -12,7 +12,7 @@ from typing import Annotated, Any, TypedDict
 from langchain_core.messages import BaseMessage
 from pydantic import BaseModel
 
-from src.api.models.explanation_models import ModelChoice, ProviderError
+from src.api.models.explanation_models import FallbackEvent, ModelChoice, ProviderError
 from src.explanation import config
 from src.explanation.chat_models import ModelCallError, OutOfTimeError, ask_model
 from src.explanation.dependencies import NodeRuntime
@@ -30,6 +30,7 @@ class GenerationOutput(TypedDict):
     sections: Annotated[dict[Section, str], operator.or_]  # Written by the model.
     model_errors: Annotated[list[ProviderError], operator.add]
     timed_out_sections: Annotated[list[Section], operator.add]
+    fallbacks: Annotated[list[FallbackEvent], operator.add]
 
 
 Writer = Callable[[GenerationInput, NodeRuntime], GenerationOutput]
@@ -99,6 +100,7 @@ def merge_outputs(outputs: list[GenerationOutput]) -> GenerationOutput:
         sections={name: items for output in outputs for name, items in output["sections"].items()},
         model_errors=[error for output in outputs for error in output["model_errors"]],
         timed_out_sections=[name for output in outputs for name in output["timed_out_sections"]],
+        fallbacks=[event for output in outputs for event in output.get("fallbacks", [])],
     )
 
 
@@ -106,9 +108,11 @@ def _output(
     sections: dict[Section, str] | None = None,
     model_errors: list[ProviderError] | None = None,
     timed_out_sections: list[Section] | None = None,
+    fallbacks: list[FallbackEvent] | None = None,
 ) -> GenerationOutput:
     return GenerationOutput(
         sections=sections or {},
         model_errors=model_errors or [],
         timed_out_sections=timed_out_sections or [],
+        fallbacks=fallbacks or [],
     )

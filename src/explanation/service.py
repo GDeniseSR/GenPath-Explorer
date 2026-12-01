@@ -6,6 +6,7 @@ from src.api.models.explanation_models import (
     ExplanationCancelled,
     ExplanationFailure,
     ExplanationResponse,
+    FallbackEvent,
     ProgressEvent,
 )
 from src.explanation.cancellation import ExplanationCancelledError
@@ -14,8 +15,9 @@ from src.explanation.graph import build_explanation_graph
 from src.explanation.section_writer import write_explanation
 from src.facts import Facts
 
-ExplanationEvent = ProgressEvent | ExplanationResponse | ExplanationFailure | ExplanationCancelled
-
+ExplanationEvent = (
+    ProgressEvent | FallbackEvent | ExplanationResponse | ExplanationFailure | ExplanationCancelled
+)
 # To write the explanation in another way, change the writer here.
 explanation_graph = build_explanation_graph(writer=write_explanation)
 
@@ -44,4 +46,3 @@ def stream_explanation(
         return
 
     yield final_state["result"]
-    

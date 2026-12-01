@@ -1,7 +1,7 @@
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
 
 import keyring
 import keyring.errors
@@ -18,6 +18,7 @@ from src.api.models.explanation_models import (
     ExplanationFailure,
     ExplanationResponse,
     ExplanationSettings,
+    FallbackEvent,
     ModelChoice,
     ProgressEvent,
     ProvidersResponse,
@@ -36,6 +37,7 @@ from src.explanation.llm_providers import (
     get_api_key,
     get_models,
     is_api_key_set,
+    same_provider_fallback_model,
 )
 from src.explanation.service import stream_explanation
 from src.facts import Facts, build_facts
@@ -48,6 +50,7 @@ SETTINGS_KEY = "explanation_settings"
 
 EVENT_NAMES = {
     ProgressEvent: "progress",
+    FallbackEvent: "fallback",
     ExplanationResponse: "result",
     ExplanationFailure: "failure",
     ExplanationCancelled: "cancelled",
@@ -66,18 +69,30 @@ def load_settings(database: Database) -> ExplanationSettings:
     return ExplanationSettings.model_validate(saved) if saved else ExplanationSettings()
 
 
-def _fallback_choice(
-    primary: ModelChoice | None, role: str, use_fallback: bool
-) -> ModelChoice | None:
+def _fallback_choices(
+    primary: ModelChoice | None,
+    role: Literal["generator", "judge"],
+    use_fallback: bool,
+) -> tuple[ModelChoice, ...]:
     if not use_fallback or primary is None:
-        return None
+        return ()
+
+    choices: list[ModelChoice] = []
+
+    same_model_id = same_provider_fallback_model(primary.provider, primary.model_id)
+    if same_model_id is not None:
+        choices.append(ModelChoice(provider=primary.provider, model_id=same_model_id))
+
     other_provider = FALLBACK_PROVIDER[primary.provider]
-    if not is_api_key_set(other_provider):
-        return None
-    return ModelChoice(
-        provider=other_provider,
-        model_id=DEFAULT_FALLBACK_MODELS[other_provider][role],
-    )
+    if is_api_key_set(other_provider):
+        choices.append(
+            ModelChoice(
+                provider=other_provider,
+                model_id=DEFAULT_FALLBACK_MODELS[other_provider][role],
+            )
+        )
+
+    return tuple(choices)
 
 
 def prepare_explanation(
@@ -110,8 +125,10 @@ def prepare_explanation(
         create_model=create_chat_model,
         deadline=time.monotonic() + TIME_BUDGET_SECONDS,
         cancelled=context.explanation_runs.start(dataset_id),
-        fallback_generator=_fallback_choice(settings.generator, "generator", settings.use_fallback),
-        fallback_judge=_fallback_choice(judge, "judge", settings.use_fallback),
+        fallback_generators=_fallback_choices(
+            settings.generator, "generator", settings.use_fallback
+        ),
+        fallback_judges=_fallback_choices(judge, "judge", settings.use_fallback),
     )
 
     return PreparedExplanation(build_facts(filters, cell_types), data_version, dependencies)
@@ -121,7 +138,7 @@ def prepare_explanation(
 def get_explanation(
     prepared: Annotated[PreparedExplanation, Depends(prepare_explanation)],
 ) -> Iterable[ServerSentEvent]:
-    """Server-sent events: "progress" ones, then "result", "failure" or "cancelled"."""
+    """Server-sent events: "progress" and "fallback" ones, then "result", "failure" or "cancelled"."""
 
     events = stream_explanation(prepared.facts, prepared.data_version, prepared.dependencies)
 

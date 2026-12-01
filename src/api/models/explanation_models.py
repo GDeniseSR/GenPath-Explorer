@@ -76,13 +76,15 @@ ErrorCheck = Literal[
     "completeness",
 ]
 
+ModelErrorKind = Literal["rate_limit", "unavailable", "invalid_output", "auth", "bad_request"]
+
 
 class ExplanationError(BaseModel):
     severity: ErrorSeverity
     check: ErrorCheck
     message: str
-    excerpt: str | None # The part of the text where it was found. None for omissions.
-    section: Section | None = None # The section where the error was found. None for general errors.
+    excerpt: str | None  # The part of the text where it was found. None for omissions.
+    section: Section | None = None  # The section where the error was found. None for general errors.
 
 
 class Verification(BaseModel):
@@ -100,12 +102,22 @@ class TimeLimitReport(BaseModel):
     judge_timed_out: bool  # The text was not reviewed by the judge.
 
 
+class FallbackEvent(BaseModel):
+    step: Literal["generating", "judging"]
+    section: Section | None = None  # None for full-explanation generation or judging.
+    reason: ModelErrorKind
+    message: str
+    from_model: ModelChoice
+    to_model: ModelChoice
+
+
 class ExplanationResponse(BaseModel):
     data_version: int
     text: str
     verification: Verification
     facts: dict[str, Any]  # What the model was allowed to use.
     time_limit: TimeLimitReport | None = None  # None when there was enough time.
+    fallbacks: list[FallbackEvent] = []
 
 
 # ------------------------------------------------------------------- events
@@ -114,9 +126,6 @@ class ExplanationResponse(BaseModel):
 class ProgressEvent(BaseModel):
     step: Literal["generating", "judging"]
     section: Section | None = None  # The section being generated.
-
-
-ModelErrorKind = Literal["rate_limit", "unavailable", "invalid_output", "auth", "bad_request"]
 
 
 class ProviderError(BaseModel):
