@@ -152,7 +152,7 @@ def correction_messages(
 
     # Only what the correction needs: the limits of some providers count the input tokens.
     # The summary is always shown, because it is the one the model decides on.
-    shown = [s for s in SECTION_TITLES if s in sections_to_fix or s == "summary"]
+    shown = list(SECTION_TITLES.keys())
     # In the same format as the answer. The bodies have no titles: the system adds them.
     explanation = "\n\n".join(
         f"{marker(section)}\n{written[section]}"
@@ -182,7 +182,8 @@ def correction_messages(
             "nunca omitas un marcador.\n"
             "- Las secciones que no se muestran no se reescriben: deja su marcador vacío.\n"
             "- Excepción: si el resumen (summary) ya no coincide con las secciones corregidas, "
-            "reescríbelo; si sigue siendo correcto, deja vacío el marcador de summary.\n"
+            "reescríbelo; si sigue siendo correcto, deja vacío el marcador de summary. Evita "
+            "modificarlo de forma innecesaria.\n"
             "- Al reescribir una sección, escribe solo su contenido, sin título, "
             "mantén lo que ya es correcto y corrige también sus errores menores.\n\n"
             f"{MARKER_FORMAT}\n\n"
