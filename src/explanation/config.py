@@ -36,7 +36,7 @@ FULL_GENERATOR_TIMEOUT_SECONDS = 35
 JUDGE_TIMEOUT_SECONDS = 20
 
 # Minimum remaining time budget (in seconds) required to start a new model call or wait for a retry.
-MIN_CALL_SECONDS = 10
+MIN_CALL_SECONDS = 8
 
 # Base wait time (in seconds) before retrying an invalid/truncated answer or starting backoff.
 RETRY_WAIT_SECONDS = 2
