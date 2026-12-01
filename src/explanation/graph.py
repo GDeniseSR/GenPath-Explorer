@@ -28,6 +28,7 @@ from src.explanation.checks import check_explanation, errors_from_judge
 from src.explanation.corrections import Attempt, correct, has_blocking_errors, is_better
 from src.explanation.dependencies import ExplanationDependencies, NodeRuntime
 from src.explanation.generation import GenerationOutput, Writer
+from src.explanation.pathway_names import prettify_pathways
 from src.explanation.prompts import judge_messages
 from src.explanation.schemas import JudgeReport
 from src.explanation.sections import complete_sections, render_text
@@ -181,14 +182,31 @@ def finalize(state: ExplanationState, runtime: NodeRuntime) -> dict:
 
     best = state["best"]  # The best attempt, not necessarily the last one.
     sections = complete_sections(state["facts"], best["sections"])
+
+    # The only place where the ids become readable names: the checks, the judge and the
+    # corrections have already seen the raw ids. The messages and excerpts follow the text,
+    # so the interface can still find the excerpts in it. The facts keep the raw ids.
+    pathway_ids = [pathway["pathway_id"] for pathway in state["facts"]["pathways"]]
+    errors = [
+        error.model_copy(
+            update={
+                "message": prettify_pathways(error.message, pathway_ids),
+                "excerpt": (
+                    prettify_pathways(error.excerpt, pathway_ids) if error.excerpt else None
+                ),
+            }
+        )
+        for error in best["errors"]
+    ]
+
     response = ExplanationResponse(
         data_version=state["data_version"],
-        text=render_text(state["facts"], sections),
+        text=prettify_pathways(render_text(state["facts"], sections), pathway_ids),
         verification=Verification(
             verified=not has_blocking_errors(best["errors"]),
             judge_used=best["judge_used"],
             corrections_used=state.get("corrections_used", 0),
-            errors=best["errors"],
+            errors=errors,
         ),
         facts=state["facts"],
         time_limit=_time_limit_report(state, best),

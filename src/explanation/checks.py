@@ -70,10 +70,12 @@ def check_explanation(facts: Facts, sections: dict[Section, str]) -> list[Explan
 
 
 def errors_from_judge(report: JudgeReport, sections: dict[Section, str]) -> list[ExplanationError]:
-    """The findings of the judge that can be trusted.
+    """The findings of the judge, all of them.
 
-    A finding must quote the text. Omissions are the exception: they are always
-    minor, because the code check decides which omissions matter.
+    The excerpt is kept only if it is in the text, so the interface can mark it. A finding
+    whose excerpt is not found (or has none) is still reported, without excerpt and with the
+    section that the judge gave: it may be a real problem that was badly quoted. Omissions
+    are always minor, because the code check decides which omissions matter.
     """
     normalized = {sec: _normalize_for_match(body) for sec, body in sections.items()}
     errors = []
@@ -81,10 +83,17 @@ def errors_from_judge(report: JudgeReport, sections: dict[Section, str]) -> list
     for finding in report.findings:
         if finding.check == "completeness":
             errors.append(_error("minor", finding.check, finding.message, None, finding.section))
-        elif finding.excerpt:
-            section = _find_excerpt_section(finding.excerpt, finding.section, normalized)
-            if section is not None:
-                errors.append(_error(finding.severity, finding.check, finding.message, finding.excerpt, section))
+            continue
+
+        section = (
+            _find_excerpt_section(finding.excerpt, finding.section, normalized)
+            if finding.excerpt
+            else None
+        )
+        if section is not None:
+            errors.append(_error(finding.severity, finding.check, finding.message, finding.excerpt, section))
+        else:
+            errors.append(_error(finding.severity, finding.check, finding.message, None, finding.section))
 
     return errors
 

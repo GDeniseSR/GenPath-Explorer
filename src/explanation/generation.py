@@ -7,10 +7,9 @@ GenerationOutput. Nothing else in the graph depends on how it writes.
 
 import operator
 from collections.abc import Callable
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, TypedDict
 
 from langchain_core.messages import BaseMessage
-from pydantic import BaseModel
 
 from src.api.models.explanation_models import FallbackEvent, ModelChoice, ProviderError
 from src.explanation import config
@@ -36,13 +35,12 @@ class GenerationOutput(TypedDict):
 Writer = Callable[[GenerationInput, NodeRuntime], GenerationOutput]
 
 
-def call_generator[DraftType: BaseModel](
+def call_generator(
     runtime: NodeRuntime,
     messages: list[BaseMessage],
     *,
     sections: list[Section],
-    schema: type[DraftType] | None = None,
-    read_sections: Callable[[Any], dict[Section, str]] | None = None,
+    read_sections: Callable[[str], dict[Section, str]] | None = None,
     choice: ModelChoice | None = None,
     max_output_tokens: int = config.MAX_OUTPUT_TOKENS,
     timeout_seconds: float = config.GENERATOR_TIMEOUT_SECONDS,
@@ -50,7 +48,10 @@ def call_generator[DraftType: BaseModel](
     """One call to the generator. Its answer, or its problem, as a GenerationOutput.
 
     sections are the ones this call has to write: they are reported if the time runs out.
-    read_sections takes them out of the answer (optional for a single plain-text section).
+    read_sections splits the plain-text answer into sections (see read_marked_sections). It
+    raises InvalidOutputError when a section is missing, which ask_model treats as an
+    "invalid_output": one retry, then the fallback chain. Without it, the whole answer is
+    the only section of the call.
     """
 
     dependencies = runtime.context
@@ -59,32 +60,17 @@ def call_generator[DraftType: BaseModel](
     run_name = f"write {', '.join(sections)}"
 
     try:
-        if schema is None:
-            reply = ask_model(
-                model_choice,
-                messages,
-                run_name=run_name,
-                create_model=dependencies.create_model,
-                timeout_seconds=timeout_seconds,
-                deadline=dependencies.deadline,
-                max_output_tokens=max_output_tokens,
-                cancelled=dependencies.cancelled,
-            )
-            written = read_sections(reply) if read_sections else {sections[0]: reply}
-        else:
-            assert read_sections is not None
-            draft = ask_model(
-                model_choice,
-                messages,
-                schema=schema,
-                run_name=run_name,
-                create_model=dependencies.create_model,
-                timeout_seconds=timeout_seconds,
-                deadline=dependencies.deadline,
-                max_output_tokens=max_output_tokens,
-                cancelled=dependencies.cancelled,
-            )
-            written = read_sections(draft)
+        written = ask_model(
+            model_choice,
+            messages,
+            parse=read_sections or (lambda text: {sections[0]: text}),
+            run_name=run_name,
+            create_model=dependencies.create_model,
+            timeout_seconds=timeout_seconds,
+            deadline=dependencies.deadline,
+            max_output_tokens=max_output_tokens,
+            cancelled=dependencies.cancelled,
+        )
     except OutOfTimeError:
         return _output(timed_out_sections=sections)
     except ModelCallError as error:

@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Literal, overload
+from typing import Any, Literal, overload
 
 import groq
 import httpx2  # The HTTP library of google-genai.
@@ -73,6 +73,10 @@ class OutOfTimeError(Exception):
     """There is no time left for the call, or the call took too long."""
 
 
+class InvalidOutputError(Exception):
+    """A text answer that does not have the expected format (raised by a `parse` function)."""
+
+
 class ModelCallError(Exception):
     def __init__(self, kind: ModelErrorKind, choice: ModelChoice):
         super().__init__(f"{choice.provider}/{choice.model_id}: {kind}")
@@ -134,6 +138,7 @@ def ask_model(
     messages: list[BaseMessage],
     *,
     schema: None = None,
+    parse: None = None,
     run_name: str,
     create_model: ModelFactory,
     timeout_seconds: float,
@@ -143,20 +148,39 @@ def ask_model(
 ) -> str: ...
 
 
-def ask_model[SchemaType: BaseModel](
+@overload
+def ask_model[ParsedType](
     choice: ModelChoice,
     messages: list[BaseMessage],
     *,
-    schema: type[SchemaType] | None = None,
+    schema: None = None,
+    parse: Callable[[str], ParsedType],
     run_name: str,
     create_model: ModelFactory,
     timeout_seconds: float,
     deadline: float,
     max_output_tokens: int = config.MAX_OUTPUT_TOKENS,
     cancelled: threading.Event | None = None,
-) -> SchemaType | str:
+) -> ParsedType: ...
+
+
+def ask_model[SchemaType: BaseModel](
+    choice: ModelChoice,
+    messages: list[BaseMessage],
+    *,
+    schema: type[SchemaType] | None = None,
+    parse: Callable[[str], Any] | None = None,
+    run_name: str,
+    create_model: ModelFactory,
+    timeout_seconds: float,
+    deadline: float,
+    max_output_tokens: int = config.MAX_OUTPUT_TOKENS,
+    cancelled: threading.Event | None = None,
+) -> Any:
     """The answer of a model (structured if `schema` is given, text otherwise), with retries.
 
+    With `parse`, the text goes through it and its result is returned. If it raises
+    InvalidOutputError the answer is an "invalid_output", like a truncated one.
     run_name identifies the call in the traces. Raises OutOfTimeError,
     ModelCallError or ExplanationCancelledError.
     """
@@ -202,9 +226,15 @@ def ask_model[SchemaType: BaseModel](
 
             # A truncated answer can still be parsed, with its text cut off.
             if parsed and not _is_truncated(raw):
-                return parsed
+                if schema is not None or parse is None:
+                    return parsed
+                try:
+                    return parse(parsed)
+                except InvalidOutputError as error:
+                    logger.warning("Unusable answer of %s: %s", choice.model_id, error)
+            else:
+                logger.warning("Invalid or truncated answer of %s", choice.model_id)
             kind = "invalid_output"
-            logger.warning("Invalid or truncated answer of %s", choice.model_id)
 
         if kind not in RETRYABLE_ERRORS:
             raise ModelCallError(kind, choice)

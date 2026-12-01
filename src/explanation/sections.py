@@ -7,6 +7,23 @@ from src.facts import Facts, PathwayFacts
 
 Section = Literal["summary", "similarities", "differences", "common_genes"]
 
+# The H2 title of each section. The models write bodies only: render_text adds these.
+SECTION_TITLES: dict[Section, str] = {
+    "summary": "Resumen",
+    "similarities": "Similitudes",
+    "differences": "Diferencias",
+    "common_genes": "Genes comunes",
+}
+
+# The order of the sections in the answers of the models that write several at once.
+MARKED_SECTIONS: tuple[Section, ...] = ("similarities", "differences", "common_genes", "summary")
+
+
+def marker(section: Section) -> str:
+    """The line that starts a section in the plain-text answers: [[similarities]]."""
+
+    return f"[[{section}]]"
+
 
 PATTERN_NAMES = {
     "same": "mismo sentido",
@@ -74,7 +91,9 @@ def complete_sections(facts: Facts, written: dict[Section, str]) -> dict[Section
 
 
 def render_text(facts: Facts, sections: dict[Section, str], include_limitations: bool = True) -> str:
-    blocks = [f"{body.strip()}" for body in sections.values()]
+    """The final markdown. The section titles are added here: the bodies never have them."""
+
+    blocks = [f"## {SECTION_TITLES[section]}\n{body.strip()}" for section, body in sections.items()]
     if include_limitations:
         blocks.append("\n".join(["## Limitaciones", *(f"- {line}" for line in _limitations(facts))]))
     return "\n\n".join(blocks)

@@ -13,17 +13,24 @@ from src.api.models.explanation_models import (
 )
 from src.explanation import config
 from src.explanation.dependencies import ExplanationDependencies
-from src.explanation.schemas import FullExplanationDraft, JudgeReport
+from src.explanation.schemas import JudgeReport
 from src.explanation.service import stream_explanation
 
 GOOD = ["- HALLMARK_P53_PATHWAY en Fibroblasts y Macrophages.", "- TP53 y HALLMARK_HYPOXIA."]
 
 
-def draft(bad=0):
-    differences = [f"HALLMARK_INVENTADA_{'X' * i}" for i in range(bad)] or ["HALLMARK_HYPOXIA"]
-    return FullExplanationDraft(
-        similarities=GOOD[:1], differences=differences, common_genes=["TP53"], summary=["Resumen."]
+def marked(similarities="", differences="", common_genes="", summary=""):
+    """An answer in the marker format. An empty section has its marker and no text."""
+
+    return (
+        f"[[similarities]]\n{similarities}\n\n[[differences]]\n{differences}\n\n"
+        f"[[common_genes]]\n{common_genes}\n\n[[summary]]\n{summary}\n"
     )
+
+
+def draft(bad=0):
+    differences = "\n".join(f"HALLMARK_INVENTADA_{'X' * i}" for i in range(bad)) or "HALLMARK_HYPOXIA"
+    return marked(GOOD[0], differences, "TP53", "Resumen.")
 
 
 class Model:
@@ -31,16 +38,18 @@ class Model:
         self.replies, self.calls = replies, calls
 
     def invoke(self, messages, config=None):
-        return AIMessage(content="- HALLMARK_P53_PATHWAY, HALLMARK_HYPOXIA y TP53.")
+        # Plain text. The generator and the corrections answer in the marker format.
+        # A reply of None is an empty answer: invalid output.
+        self.calls.append(messages)
+        reply = self.replies[min(len(self.calls), len(self.replies)) - 1]
+        return AIMessage(content=reply or "")
 
     def with_structured_output(self, schema, include_raw=True, **kwargs):
-        def run(msgs, **kw):
-            if schema is JudgeReport:
-                return {"raw": AIMessage(content="{}"), "parsed": JudgeReport(findings=[])}
-            self.calls.append(msgs)
-            reply = self.replies[min(len(self.calls), len(self.replies)) - 1]
-            return {"raw": AIMessage(content="{}"), "parsed": reply}
-        return RunnableLambda(run)
+        # Only the judge asks for a schema.
+        assert schema is JudgeReport
+        return RunnableLambda(
+            lambda msgs, **kw: {"raw": AIMessage(content="{}"), "parsed": JudgeReport(findings=[])}
+        )
 
 
 def run(replies, max_corrections=2, provider="groq"):
@@ -96,16 +105,24 @@ def test_best_attempt_is_kept_when_a_correction_is_worse_or_fails():
 
 
 def test_only_sections_with_errors_are_rewritten():
-    only_differences = FullExplanationDraft(
-        similarities=[], differences=["HALLMARK_HYPOXIA"], common_genes=[], summary=[]
-    )
+    only_differences = marked(differences="HALLMARK_HYPOXIA")
     events, calls = run([draft(bad=1), only_differences])
     final = events[-1]
     assert final.verification.verified and final.verification.corrections_used == 1
     # The sections that were not returned keep their text.
-    assert "HALLMARK_P53_PATHWAY en Fibroblasts" in final.text and "Resumen." in final.text
+    # The final text has the readable names and the titles added by code.
+    assert "p53 pathway en Fibroblasts" in final.text and "## Resumen\nResumen." in final.text
     sent = "\n".join(str(m.content) for m in calls[1])
     assert "que debes reescribir: differences." in sent
+
+
+def test_correction_with_a_missing_marker_is_invalid_output():
+    # The correction forgets three markers: retried once, then the loop ends with the first attempt.
+    events, calls = run([draft(bad=1), "[[differences]]\nHALLMARK_HYPOXIA"])
+    final = events[-1]
+    assert isinstance(final, ExplanationResponse)
+    assert len(calls) == 3  # Generation, correction, retry of the correction.
+    assert final.verification.corrections_used == 0 and not final.verification.verified
 
 
 def test_coverage_error_includes_sections_with_minor_omissions():

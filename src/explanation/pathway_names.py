@@ -1,0 +1,46 @@
+"""Readable pathway names for the final text. The frontend does the same in its `pretty`.
+
+Only finalize uses this, after the checks, the judge and the corrections: all of them must
+see the raw ids (HALLMARK_IL6_JAK_STAT3_SIGNALING), which are the names in the facts.
+"""
+
+import re
+from collections.abc import Iterable
+
+DATABASE_PREFIX_PATTERN = re.compile(r"^(?:HALLMARK|KEGG|REACTOME|GOBP|GOCC|GOMF|WP|BIOCARTA|PID)_")
+
+# Keep in sync with TOK in the frontend.
+TOKENS = {
+    "tnfa": "TNFA", "nfkb": "NFKB", "il2": "IL2", "il6": "IL6", "stat5": "STAT5", "stat3": "STAT3",
+    "jak": "JAK", "myc": "MYC", "v1": "V1", "v2": "V2", "uv": "UV", "dn": "DN", "kras": "KRAS",
+    "up": "UP", "pi3k": "PI3K", "akt": "AKT", "mtor": "mTOR", "mtorc1": "mTORC1", "p53": "p53",
+    "dna": "DNA", "e2f": "E2F", "g2m": "G2M", "tgf": "TGF", "wnt": "WNT",
+}
+
+
+def pretty_pathway(pathway_id: str) -> str:
+    """HALLMARK_INTERFERON_ALPHA_RESPONSE -> "Interferon alpha response"."""
+
+    words = DATABASE_PREFIX_PATTERN.sub("", str(pathway_id)).lower().split("_")
+
+    return " ".join(
+        TOKENS.get(word) or (word[:1].upper() + word[1:] if position == 0 else word)
+        for position, word in enumerate(words)
+    )
+
+
+def prettify_pathways(text: str, pathway_ids: Iterable[str]) -> str:
+    """The text with each of the given ids replaced by its readable name.
+
+    Only the exact ids are replaced, and not when they are part of a longer name. The
+    longest go first, so an id that contains another one is not broken.
+    """
+
+    ids = sorted(set(pathway_ids), key=len, reverse=True)
+    if not ids:  # An empty alternation would match everywhere.
+        return text
+
+    # The same limits as the checks (checks._name_pattern): "_" is already part of \w.
+    pattern = re.compile(rf"(?<![\w-])(?:{'|'.join(re.escape(id_) for id_ in ids)})(?![\w-])")
+
+    return pattern.sub(lambda match: pretty_pathway(match.group()), text)

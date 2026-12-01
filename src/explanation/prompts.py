@@ -3,7 +3,14 @@
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from src.api.models.explanation_models import ExplanationError
-from src.explanation.sections import Section, describe_for_judge, describe_section
+from src.explanation.sections import (
+    MARKED_SECTIONS,
+    SECTION_TITLES,
+    Section,
+    describe_for_judge,
+    describe_section,
+    marker,
+)
 from src.facts import Facts
 
 BASE_WORDS = 40
@@ -17,24 +24,34 @@ Explicas en español los resultados de un análisis GSEA. Usa únicamente los da
 3. Copia las cifras tal como aparecen, con coma decimal. No calcules cifras nuevas.
 4. No atribuyas causas, activación, inhibición ni conclusiones biológicas.
 5. Utiliza formato markdown.
-6. Escribe el título de cada sección en título H2 ("Resumen", "Similitudes", "Diferencias" o "Genes comunes")
-7. Escribe párrafos breves, con subtítulos H3 o más pequeños. Utiliza listas con guiones en lugar de listas numeradas.
+6. No escribas los títulos de las secciones ("Resumen", "Similitudes", "Diferencias", "Genes comunes"): los añade el sistema. Escribe los marcadores sólo si se piden explícitamente. Empieza directamente con el contenido.
+7. Escribe párrafos breves. Si usas subtítulos, empiézalos en H3 (###) o más pequeños; nunca uses títulos H1 ni H2. Utiliza listas con guiones en lugar de listas numeradas.
 8. Agrupa las rutas por sentido, amplitud (número de tipos celulares) y tipo celular en lugar de enumerarlas una a una con su NES y p-valor repetidos; incluye cifras de NES solo cuando aporten contexto.
 9. Evita repetir información redundante.
 """
 
+# For the answers with several sections: each starts with its marker, alone in a line.
+MARKER_FORMAT = (
+    "Formato de la respuesta: texto plano, no JSON. Cada sección empieza con su marcador, "
+    "solo en una línea, en este orden:\n"
+    + "\n".join(f"{marker(section)}\n<texto de la sección>" for section in MARKED_SECTIONS)
+    + "\nEscribe los cuatro marcadores, cada uno una sola vez y exactamente como aparecen. "
+    "Los marcadores no son títulos: no escribas ningún otro título de sección. "
+    "No escribas nada antes del primer marcador."
+)
+
 SECTION_TASKS: dict[Section, str] = {
     "similarities": (
-        "Escribe la sección \"Similitudes\": parecido entre tipos celulares y rutas con el mismo "
+        "Escribe el contenido de la sección \"Similitudes\" (sin título): parecido entre tipos celulares y rutas con el mismo "
         "sentido, agrupadas por sentido, amplitud y tipos celulares. Menciona todas las rutas."
     ),
     "differences": (
-        "Escribe la sección \"Diferencias\": rutas con sentido opuesto o mezclado (indicando en "
+        "Escribe el contenido de la sección \"Diferencias\" (sin título): rutas con sentido opuesto o mezclado (indicando en "
         "qué tipos está enriquecida y en cuáles suprimida) y rutas específicas agrupadas por "
         "tipo celular y sentido. Menciona todas las rutas."
     ),
     "common_genes": (
-        "Escribe la sección \"Genes comunes\", de forma breve. Menciona todos los genes recurrentes "
+        "Escribe el contenido de la sección \"Genes comunes\" (sin título), de forma breve. Menciona todos los genes recurrentes "
         "con su número de rutas y tipos celulares; puedes agrupar los que coincidan. No copies las "
         "listas de los datos: cita como máximo dos rutas por gen recurrente y tres genes por ruta. "
         "Un gen solo pertenece a las rutas y tipos celulares con los que aparece en los datos."
@@ -73,13 +90,13 @@ def summary_messages(facts: Facts, written: dict[Section, str]) -> list[BaseMess
     """The summary is written last and reads the other sections, so they agree."""
 
     other_sections = "\n\n".join(
-        f"{body}" for body in written.values()
+        f"Sección {SECTION_TITLES[section]}:\n{body}" for section, body in written.items()
     )
 
     return [
         SystemMessage(GENERATOR_RULES),
         HumanMessage(
-            "Escribe un resumen de 80 a 120 palabras, con lo más destacado. "
+            "Escribe el contenido de la sección \"Resumen\" (sin título): 80 a 120 palabras, con lo más destacado. "
             "No enumeres todas las rutas.\n\n"
             f"Datos generales:\n{_join(describe_section(facts, 'summary'))}\n\n"
             f"Secciones ya escritas:\n{other_sections}"
@@ -96,25 +113,20 @@ def full_messages(facts: Facts) -> list[BaseMessage]:
         f"- similarities: {SECTION_TASKS['similarities']}",
         f"- differences: {SECTION_TASKS['differences']}",
         f"- common_genes: {SECTION_TASKS['common_genes']}",
-        "- summary: Escribe un resumen de 80 a 120 palabras con lo más destacado, coherente con las demás secciones. No enumeres todas las rutas.",
+        "- summary: Escribe el contenido de la sección \"Resumen\" (sin título): 80 a 120 palabras con lo más destacado, coherente con las demás secciones. No enumeres todas las rutas.",
     ])
 
     return [
         SystemMessage(GENERATOR_RULES),
         HumanMessage(
-            "Genera las cuatro secciones de la explicación en el esquema estructurado.\n\n"
+            "Genera las cuatro secciones de la explicación.\n\n"
             f"Instrucciones por sección:\n{tasks}\n\n"
+            f"{MARKER_FORMAT}\n\n"
             f"Datos:\n{formatted_data}"
         ),
     ]
 
 
-SECTION_TITLES: dict[Section, str] = {
-    "summary": "Resumen",
-    "similarities": "Similitudes",
-    "differences": "Diferencias",
-    "common_genes": "Genes comunes",
-}
 DATA_TITLES: dict[Section, str] = {
     "summary": "Resumen (datos generales)",
     "similarities": "Similitudes",
@@ -141,10 +153,11 @@ def correction_messages(
     # Only what the correction needs: the limits of some providers count the input tokens.
     # The summary is always shown, because it is the one the model decides on.
     shown = [s for s in SECTION_TITLES if s in sections_to_fix or s == "summary"]
+    # In the same format as the answer. The bodies have no titles: the system adds them.
     explanation = "\n\n".join(
-        f"### {SECTION_TITLES[section]} (section: {section})\n{written[section]}"
-        for section in shown
-        if written.get(section)
+        f"{marker(section)}\n{written[section]}"
+        for section in MARKED_SECTIONS
+        if section in shown and written.get(section)
     )
     data = "\n\n".join(
         f"### {title}\n{_join(lines) if lines else 'Sin datos.'}"
@@ -164,15 +177,17 @@ def correction_messages(
         HumanMessage(
             "Una revisión encontró errores en la explicación. Corrígelos usando únicamente los datos.\n"
             f"- Secciones con errores críticos o graves, que debes reescribir: {names}.\n"
-            "- Devuelve SIEMPRE las cuatro claves: similarities, differences, common_genes y summary. "
-            "Para toda sección que no reescribas, la clave debe estar presente con una lista vacía []; "
-            "nunca omitas una clave.\n"
-            "- Las secciones que no se muestran no se reescriben: usa [] para ellas.\n"
+            "- Escribe SIEMPRE los cuatro marcadores. "
+            "Para toda sección que no reescribas, escribe su marcador sin contenido debajo; "
+            "nunca omitas un marcador.\n"
+            "- Las secciones que no se muestran no se reescriben: deja su marcador vacío.\n"
             "- Excepción: si el resumen (summary) ya no coincide con las secciones corregidas, "
-            "reescríbelo; si sigue siendo correcto, usa [] para summary.\n"
-            "- Al reescribir una sección, mantén lo que ya es correcto y corrige también sus errores menores.\n\n"
+            "reescríbelo; si sigue siendo correcto, deja vacío el marcador de summary.\n"
+            "- Al reescribir una sección, escribe solo su contenido, sin título, "
+            "mantén lo que ya es correcto y corrige también sus errores menores.\n\n"
+            f"{MARKER_FORMAT}\n\n"
             f"Datos:\n{data}\n\n"
-            f"Explicación actual:\n{explanation}\n\n"
+            f"Explicación actual (cada sección tras su marcador):\n{explanation}\n\n"
             f"Errores:\n{error_lines}"
         ),
     ]

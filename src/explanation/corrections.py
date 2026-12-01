@@ -13,8 +13,7 @@ from src.explanation import config
 from src.explanation.dependencies import NodeRuntime
 from src.explanation.generation import call_generator
 from src.explanation.prompts import correction_messages
-from src.explanation.schemas import FullExplanationDraft
-from src.explanation.section_writer import read_full_draft
+from src.explanation.section_writer import read_marked_sections
 from src.explanation.sections import Section
 
 
@@ -67,8 +66,7 @@ def correct(state, runtime: NodeRuntime) -> dict:
             runtime,
             messages,
             sections=list(best["sections"]),
-            schema=FullExplanationDraft,
-            read_sections=read_full_draft,
+            read_sections=read_marked_sections,
             choice=choice,
             max_output_tokens=config.FULL_OUTPUT_TOKENS,
             timeout_seconds=config.FULL_GENERATOR_TIMEOUT_SECONDS,

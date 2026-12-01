@@ -117,17 +117,21 @@ def test_errors_from_judge_resolves_actual_section():
         findings=[
             # Wrong hint ("summary"), must resolve to "similarities"
             JudgeFinding(section="summary", excerpt="Afirmación falsa aquí.", message="No está en los datos.", check="groundedness", severity="critical"),
-            # Hallucinated excerpt must be dropped
+            # Excerpt not in the text: still reported, with the judge's section and without excerpt
             JudgeFinding(section="differences", excerpt="Frase que no existe.", message="X", check="groundedness", severity="serious"),
+            # No excerpt: reported as well
+            JudgeFinding(section=None, excerpt=None, message="Y", check="consistency", severity="serious"),
             # Completeness keeps judge's section
             JudgeFinding(section="common_genes", excerpt=None, message="Falta detalle.", check="completeness", severity="minor"),
         ]
     )
 
     errors = errors_from_judge(report, sections)
-    assert [(e.check, e.section) for e in errors] == [
-        ("groundedness", "similarities"),
-        ("completeness", "common_genes"),
+    assert [(e.check, e.section, e.severity, e.excerpt) for e in errors] == [
+        ("groundedness", "similarities", "critical", "Afirmación falsa aquí."),
+        ("groundedness", "differences", "serious", None),
+        ("consistency", None, "serious", None),
+        ("completeness", "common_genes", "minor", None),
     ]
 
 

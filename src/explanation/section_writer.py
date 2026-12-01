@@ -1,5 +1,6 @@
 """The writers for single-call and section-by-section generation, with fallback."""
 
+import re
 import time
 
 from langchain_core.messages import BaseMessage
@@ -7,6 +8,7 @@ from langchain_core.runnables import RunnableLambda
 
 from src.api.models.explanation_models import FallbackEvent, ModelChoice, ProgressEvent
 from src.explanation import config
+from src.explanation.chat_models import InvalidOutputError
 from src.explanation.dependencies import ExplanationDependencies, NodeRuntime
 from src.explanation.generation import (
     GenerationInput,
@@ -16,8 +18,7 @@ from src.explanation.generation import (
 )
 from src.explanation.llm_providers import get_generation_mode
 from src.explanation.prompts import full_messages, section_messages, summary_messages
-from src.explanation.schemas import FullExplanationDraft
-from src.explanation.sections import Section, describe_section
+from src.explanation.sections import MARKED_SECTIONS, Section, describe_section, marker
 
 BODY_SECTIONS: tuple[Section, ...] = ("similarities", "differences", "common_genes")
 
@@ -49,8 +50,7 @@ def write_full(
         runtime,
         full_messages(facts),
         sections=sections_to_write,
-        schema=FullExplanationDraft,
-        read_sections=read_full_draft,
+        read_sections=read_marked_sections,
         choice=choice,
         max_output_tokens=config.FULL_OUTPUT_TOKENS,
         timeout_seconds=config.FULL_GENERATOR_TIMEOUT_SECONDS,
@@ -158,18 +158,52 @@ def _write_section(
         runtime,
         messages,
         sections=[section],
-        read_sections=lambda text: {section: text},
+        read_sections=lambda text: {section: strip_leading_titles(text)},
         choice=choice,
         max_output_tokens=config.SECTION_OUTPUT_TOKENS[section],
     )
 
 
-def read_full_draft(draft: FullExplanationDraft) -> dict[Section, str]:
-    sections: tuple[Section, ...] = ("similarities", "differences", "common_genes", "summary")
-    return {
-        section: "\n".join(line.strip() for line in getattr(draft, section) if line.strip())
-        for section in sections
-    }
+# H1 and H2 lines at the start of a body (blank lines between them included). H3 or smaller are subtitles.
+LEADING_TITLES_PATTERN = re.compile(r"\A(?:\s*#{1,2}[ \t][^\n]*(?:\n|\Z))+")
+
+
+def strip_leading_titles(body: str) -> str:
+    """The body without the H1 or H2 titles that a model wrote despite the rules: code adds them."""
+
+    return LEADING_TITLES_PATTERN.sub("", body).strip()
+
+
+MARKER_LINE_PATTERN = re.compile(
+    rf"^[ \t]*({'|'.join(re.escape(marker(section)) for section in MARKED_SECTIONS)})[ \t]*$",
+    re.MULTILINE,
+)
+
+
+def read_marked_sections(text: str) -> dict[Section, str]:
+    """The sections of a plain-text answer: each one starts with its marker line.
+
+    A section may be empty (marker without text: nothing to write or to rewrite), but all
+    the markers must be there once. Otherwise the answer is invalid. Text before the
+    first marker is ignored, and so are the H1 or H2 titles at the start of each section.
+    """
+
+    names = {marker(section): section for section in MARKED_SECTIONS}
+    found = list(MARKER_LINE_PATTERN.finditer(text))
+    sections: dict[Section, str] = {}
+
+    for position, match in enumerate(found):
+        section = names[match.group(1)]
+        if section in sections:
+            raise InvalidOutputError(f"The marker {match.group(1)} appears more than once.")
+        end = found[position + 1].start() if position + 1 < len(found) else len(text)
+        sections[section] = strip_leading_titles(text[match.end():end])
+
+    missing = [marker(section) for section in MARKED_SECTIONS if section not in sections]
+    if missing:
+        raise InvalidOutputError(f"Missing markers: {', '.join(missing)}.")
+
+    return sections
 
 
 def _should_fallback(result: GenerationOutput, dependencies: ExplanationDependencies) -> bool:
