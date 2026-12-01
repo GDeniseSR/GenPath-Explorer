@@ -3,6 +3,11 @@
 # Maximum number of automatic repair passes allowed per explanation.
 MAX_CORRECTIONS = 2
 
+# Saved explanations (see database.py). Raise the version to ignore the saved ones, for
+# example after changing the prompts. Only the latest ones of each dataset are kept.
+CACHE_VERSION = 1
+MAX_CACHED_EXPLANATIONS_PER_DATASET = 20
+
 # Maximum number of pathways included in the facts sent to the models (None = no cap).
 MAX_PATHWAYS: int | None = 25
 

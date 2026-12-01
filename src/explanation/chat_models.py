@@ -58,10 +58,15 @@ ERROR_MESSAGES: dict[ModelErrorKind, str] = {
 }
 
 RETRY_DELAY_TEXT_PATTERN = re.compile(
-    r"(?:retry[-_ ]?(?:in|after|delay)|try again in)\s*[:=\"']*\s*(\d+(?:\.\d+)?)\s*"
-    r"(ms|milliseconds?|s|sec|seconds?|m|min|minutes?)?",
+    r"(?:retry[-_ ]?(?:in|after|delay)|try again in)[\s:=\"']*"
+    r"((?:\d+(?:\.\d+)?\s*(?:(?:ms|milliseconds?|h|hours?|min|minutes?|m|sec|seconds?|s)(?![a-z]))?\s*)+)",
     re.IGNORECASE,
 )
+# One amount of a delay such as "1m30.5s".
+DELAY_PART_PATTERN = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(?:(ms|milliseconds?|h|hours?|min|minutes?|m|sec|seconds?|s)(?![a-z]))?", re.IGNORECASE
+)
+DELAY_UNIT_SECONDS = {"ms": 0.001, "h": 3600.0, "m": 60.0, "s": 1.0}
 
 
 class OutOfTimeError(Exception):
@@ -340,12 +345,16 @@ def _extract_retry_after(error: Exception) -> float | None:
 
         match = RETRY_DELAY_TEXT_PATTERN.search(str(exc))
         if match:
-            amount = float(match.group(1))
-            unit = (match.group(2) or "s").lower()
-            if unit.startswith("ms"):
-                return max(0.0, amount / 1000.0)
-            if unit.startswith("m"):
-                return max(0.0, amount * 60.0)
-            return max(0.0, amount)
+            return max(0.0, _parse_delay_text(match.group(1)))
 
     return None
+
+
+def _parse_delay_text(text: str) -> float:
+    """"2.5s", "340ms" and "1m30.5s" in seconds. Without a unit, seconds."""
+
+    total = 0.0
+    for amount, unit in DELAY_PART_PATTERN.findall(text):
+        key = "ms" if unit.lower().startswith("ms") or unit.lower().startswith("milli") else (unit.lower()[:1] or "s")
+        total += float(amount) * DELAY_UNIT_SECONDS.get(key, 1.0)
+    return total

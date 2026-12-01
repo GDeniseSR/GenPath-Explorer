@@ -118,14 +118,16 @@ class ExplanationResponse(BaseModel):
     facts: dict[str, Any]  # What the model was allowed to use.
     time_limit: TimeLimitReport | None = None  # None when there was enough time.
     fallbacks: list[FallbackEvent] = []
+    cached_at: str | None = None  # Set when this explanation comes from the cache, not from a new run.
 
 
 # ------------------------------------------------------------------- events
 
 
 class ProgressEvent(BaseModel):
-    step: Literal["generating", "judging"]
+    step: Literal["generating", "judging", "correcting"]
     section: Section | None = None  # The section being generated.
+    correction: int | None = None  # With "correcting": 1 for the first correction, 2 for the second.
 
 
 class ProviderError(BaseModel):
@@ -143,6 +145,12 @@ class ExplanationFailure(BaseModel):
 
 class ExplanationCancelled(BaseModel):
     status: Literal["cancelled"] = "cancelled"
+
+
+class CachedExplanationResponse(BaseModel):
+    """What the frontend asks after a restart or a change of window."""
+
+    explanation: ExplanationResponse | None  # None: nothing saved for this data and filters.
 
 
 class CancelExplanationResponse(BaseModel):
