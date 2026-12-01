@@ -76,7 +76,7 @@ def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
     runtime.stream_writer(ProgressEvent(step="judging"))
 
     sections = complete_sections(state["facts"], state["sections"])
-    text = render_text(state["facts"], sections, add_limitations=False)
+    text = render_text(state["facts"], sections, include_limitations=False)
     messages = judge_messages(state["facts"], text)
 
     def call_judge(choice: ModelChoice) -> JudgeReport:
