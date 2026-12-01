@@ -51,7 +51,7 @@ RETRYABLE_ERRORS = ("rate_limit", "unavailable", "invalid_output")
 TRUNCATED_FINISH_REASONS = ("length", "MAX_TOKENS")  # Groq, Gemini.
 ERROR_MESSAGES: dict[ModelErrorKind, str] = {
     "rate_limit": "Se ha alcanzado el límite de uso del modelo.",
-    "unavailable": "El proveedor no está disponible.",
+    "unavailable": "El proveedor o modelo no está disponible.",
     "invalid_output": "El modelo no ha respondido con el formato esperado.",
     "auth": "El proveedor ha rechazado la clave de API.",
     "bad_request": "El proveedor ha rechazado la petición. Comprueba el modelo elegido.",
