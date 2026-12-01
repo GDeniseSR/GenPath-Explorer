@@ -1,8 +1,14 @@
 """The correction step: the model rewrites an explanation that has critical or serious errors."""
 
+import time
 from typing import TypedDict
 
-from src.api.models.explanation_models import ExplanationError, ProgressEvent
+from src.api.models.explanation_models import (
+    ExplanationError,
+    FallbackEvent,
+    ModelChoice,
+    ProgressEvent,
+)
 from src.explanation import config
 from src.explanation.dependencies import NodeRuntime
 from src.explanation.generation import call_generator
@@ -54,21 +60,51 @@ def correct(state, runtime: NodeRuntime) -> dict:
     number = state.get("corrections_used", 0) + 1
     runtime.stream_writer(ProgressEvent(step="correcting", correction=number))
 
-    result = call_generator(
-        runtime,
-        correction_messages(state["facts"], best["sections"], best["errors"]),
-        sections=list(best["sections"]),
-        schema=FullExplanationDraft,
-        read_sections=read_full_draft,
-        max_output_tokens=config.FULL_OUTPUT_TOKENS,
-        timeout_seconds=config.FULL_GENERATOR_TIMEOUT_SECONDS,
-    )
+    messages = correction_messages(state["facts"], best["sections"], best["errors"])
+
+    def call(choice: ModelChoice | None = None):
+        return call_generator(
+            runtime,
+            messages,
+            sections=list(best["sections"]),
+            schema=FullExplanationDraft,
+            read_sections=read_full_draft,
+            choice=choice,
+            max_output_tokens=config.FULL_OUTPUT_TOKENS,
+            timeout_seconds=config.FULL_GENERATOR_TIMEOUT_SECONDS,
+        )
+
+    result = call()
+    fallbacks: list[FallbackEvent] = []
+    current = dependencies.generator
+
+    for fallback_choice in dependencies.fallback_generators:
+        errors = result["model_errors"]
+        if (
+            not errors
+            or errors[0].kind not in config.FALLBACK_ERROR_KINDS
+            or dependencies.deadline - time.monotonic() < config.MIN_CALL_SECONDS
+        ):
+            break
+        event = FallbackEvent(
+            step="correcting",
+            section=None,
+            reason=errors[0].kind,
+            message=errors[0].message,
+            from_model=current,
+            to_model=fallback_choice,
+        )
+        runtime.stream_writer(event)
+        fallbacks.append(event)
+        current = fallback_choice
+        result = call(fallback_choice)
 
     # A failed call (time, provider) is not reported: the best attempt is still a valid text.
     if not result["sections"]:
-        return {"correction_stopped": True}
+        return {"correction_stopped": True, "fallbacks": fallbacks}
 
     return {
         "corrections_used": number,
+        "fallbacks": fallbacks,
         "sections": {**best["sections"], **result["sections"]},
     }

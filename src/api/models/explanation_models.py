@@ -103,7 +103,7 @@ class TimeLimitReport(BaseModel):
 
 
 class FallbackEvent(BaseModel):
-    step: Literal["generating", "judging"]
+    step: Literal["generating", "judging", "correcting"]
     section: Section | None = None  # None for full-explanation generation or judging.
     reason: ModelErrorKind
     message: str
@@ -139,7 +139,8 @@ class ProviderError(BaseModel):
 
 
 class ExplanationFailure(BaseModel):
-    error: ProviderError
+    error: ProviderError  # The first error (the primary model's).
+    errors: list[ProviderError] = []  # All of them, including those of the fallback models.
     partial: ExplanationResponse | None  # None if no section was generated.
 
 

@@ -74,13 +74,20 @@ class PreparedExplanation:
 def facts_hash(facts: Facts, settings: ExplanationSettings) -> str:
     """Same facts and same models, same hash.
 
-    The data and filters count through the facts. The judge only counts when it is on.
+    The data and filters count through the facts. The judge only counts when it is on. So do the correction limit and the fallback switch.
     """
 
     generator = settings.generator.model_dump() if settings.generator else None
     judge = settings.judge.model_dump() if settings.use_judge and settings.judge else None
     text = json.dumps(
-        [config.CACHE_VERSION, generator, judge, facts],
+        [
+            config.CACHE_VERSION,
+            generator,
+            judge,
+            settings.max_corrections,
+            settings.use_fallback,
+            facts,
+        ],
         sort_keys=True,
         ensure_ascii=False,
         default=str,

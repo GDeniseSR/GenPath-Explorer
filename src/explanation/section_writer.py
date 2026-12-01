@@ -192,6 +192,7 @@ def _run_fallback(
     merged_sections = dict(failed["sections"])
     fallbacks: list[FallbackEvent] = []
     last_result = failed
+    all_errors = list(failed["model_errors"])
     current_failed_section = failed_section
 
     for fallback_choice in dependencies.fallback_generators:
@@ -214,6 +215,7 @@ def _run_fallback(
             state, runtime, fallback_choice, existing_sections=merged_sections
         )
         merged_sections.update(last_result["sections"])
+        all_errors.extend(last_result["model_errors"])
 
         if not last_result["model_errors"]:
             break
@@ -224,7 +226,8 @@ def _run_fallback(
 
     return GenerationOutput(
         sections=merged_sections,
-        model_errors=last_result["model_errors"],
+        # Cleared if the last fallback worked. Otherwise every failed model is reported.
+        model_errors=all_errors if last_result["model_errors"] else [],
         timed_out_sections=timed_out,
         fallbacks=fallbacks,
     )

@@ -102,6 +102,7 @@ def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
         return {"judge_used": False, "judge_timed_out": True, "judge_errors": []}
     except ModelCallError as error:
         last_error = error
+        all_errors = [error]
         for fallback_choice in dependencies.fallback_judges:
             if (
                 last_error.kind not in config.FALLBACK_ERROR_KINDS
@@ -128,14 +129,16 @@ def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
                 return {"judge_used": False, "judge_timed_out": True, "judge_errors": [], "fallbacks": fallbacks}
             except ModelCallError as fallback_error:
                 last_error = fallback_error
+                all_errors.append(fallback_error)
 
         if report is None:
-            reported = last_error.kind in REPORTED_JUDGE_ERRORS
+            # Every failed model is reported (the primary first), not only the last one.
+            reported = [e.report("judge") for e in all_errors if e.kind in REPORTED_JUDGE_ERRORS]
             return {
                 "judge_used": False,
                 "judge_timed_out": False,
                 "judge_errors": [],
-                "model_errors": [last_error.report("judge")] if reported else [],
+                "model_errors": reported,
                 "fallbacks": fallbacks,
             }
 
@@ -197,6 +200,7 @@ def finalize(state: ExplanationState, runtime: NodeRuntime) -> dict:
 
     failure = ExplanationFailure(
         error=state["model_errors"][0],
+        errors=state["model_errors"],
         partial=response if state["sections"] else None,
     )
     return {"result": failure}
