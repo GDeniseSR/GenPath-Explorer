@@ -55,7 +55,7 @@ def write_full(
         full_messages(facts),
         sections=sections_to_write,
         schema=FullExplanationDraft,
-        read_sections=_read_full_draft,
+        read_sections=read_full_draft,
         choice=choice,
         max_output_tokens=config.FULL_OUTPUT_TOKENS,
         timeout_seconds=config.FULL_GENERATOR_TIMEOUT_SECONDS,
@@ -123,7 +123,7 @@ def _write_section(
     )
 
 
-def _read_full_draft(draft: FullExplanationDraft) -> dict[Section, str]:
+def read_full_draft(draft: FullExplanationDraft) -> dict[Section, str]:
     sections: tuple[Section, ...] = ("similarities", "differences", "common_genes", "summary")
     return {
         section: "\n".join(line.strip() for line in getattr(draft, section) if line.strip())

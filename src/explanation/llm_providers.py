@@ -30,7 +30,8 @@ FALLBACK_PROVIDER: dict[AllowedProvider, AllowedProvider] = {
 
 DEFAULT_FALLBACK_MODELS: dict[AllowedProvider, dict[Literal["generator", "judge"], str]] = {
     "gemini": {
-        "generator": "gemini-flash-latest",
+        # Not gemini-flash-latest nor gemini-4-hydrogen: their rate limits are too small.
+        "generator": "gemini-flash-lite-latest",
         "judge": "gemini-flash-lite-latest",
     },
     "groq": {

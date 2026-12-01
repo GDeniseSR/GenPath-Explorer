@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from langgraph.runtime import Runtime
 
 from src.api.models.explanation_models import ModelChoice
+from src.explanation import config
 from src.explanation.cancellation import ExplanationCancelledError
 from src.explanation.chat_models import ModelFactory
 
@@ -21,6 +22,7 @@ class ExplanationDependencies:
     cancelled: threading.Event
     fallback_generator: ModelChoice | None = None
     fallback_judge: ModelChoice | None = None
+    max_corrections: int = config.MAX_CORRECTIONS  # From the settings, never above the config.
 
     def stop_if_cancelled(self):
         if self.cancelled.is_set():

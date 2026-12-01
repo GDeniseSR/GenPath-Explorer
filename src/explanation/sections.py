@@ -73,7 +73,7 @@ def complete_sections(facts: Facts, written: dict[Section, str]) -> dict[Section
     }
 
 
-def render_text(facts: Facts, sections: dict[Section, str]) -> str:
+def render_text(facts: Facts, sections: dict[Section, str], add_limitations:bool = True) -> str:
     blocks = [f"{body.strip()}" for body in sections.values()]
     blocks.append("\n".join(["## Limitaciones", *(f"- {line}" for line in _limitations(facts))]))
     return "\n\n".join(blocks)

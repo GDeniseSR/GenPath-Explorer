@@ -1,3 +1,5 @@
+import hashlib
+import json
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -13,6 +15,7 @@ from src.api.models.explanation_models import (
     ApiKeyRequest,
     ApiKeyStateResponse,
     AvailableModelsResponse,
+    CachedExplanationResponse,
     CancelExplanationResponse,
     ExplanationCancelled,
     ExplanationFailure,
@@ -25,6 +28,7 @@ from src.api.models.explanation_models import (
 from src.app_context import AppContext
 from src.config import APP_SERVICE
 from src.database import Database
+from src.explanation import config
 from src.explanation.chat_models import create_chat_model
 from src.explanation.config import TIME_BUDGET_SECONDS
 from src.explanation.dependencies import ExplanationDependencies
@@ -58,7 +62,37 @@ EVENT_NAMES = {
 class PreparedExplanation:
     facts: Facts
     data_version: int
-    dependencies: ExplanationDependencies
+    facts_hash: str
+    dataset_id: int
+    dependencies: ExplanationDependencies | None  # None when `cached` is used instead.
+    cached: ExplanationResponse | None = None
+
+
+def facts_hash(facts: Facts, settings: ExplanationSettings) -> str:
+    """Same facts and same models, same hash.
+
+    The data and filters count through the facts. The judge only counts when it is on.
+    """
+
+    generator = settings.generator.model_dump() if settings.generator else None
+    judge = settings.judge.model_dump() if settings.use_judge and settings.judge else None
+    text = json.dumps(
+        [config.CACHE_VERSION, generator, judge, facts],
+        sort_keys=True,
+        ensure_ascii=False,
+        default=str,
+    )
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def load_cached(
+    database: Database, dataset_id: int, facts_hash_value: str, data_version: int
+) -> ExplanationResponse | None:
+    saved = database.get_explanation(dataset_id, facts_hash_value)
+    if saved is None:
+        return None
+    # Same facts, so the text is valid. The version says which data it is shown with.
+    return ExplanationResponse.model_validate({**saved, "data_version": data_version})
 
 
 def load_settings(database: Database) -> ExplanationSettings:
@@ -81,11 +115,11 @@ def _fallback_choice(
 
 
 def prepare_explanation(
-    request: Request, dataset_id: int, filters: ComparisonFilters, refresh: bool = True
+    request: Request, dataset_id: int, filters: ComparisonFilters, refresh: bool = False
 ) -> PreparedExplanation:
     """Everything that can fail with a normal HTTP error, before the stream starts.
 
-    refresh is not used yet: it is for the cache.
+    Unless refresh is true, an explanation already saved for the same facts is used.
     """
 
     context: AppContext = request.app.state.context
@@ -93,8 +127,15 @@ def prepare_explanation(
     data_version, cell_types = load_for_request(
         request, dataset_id, filters.collection, filters.cell_types, filters
     )
-
+    facts = build_facts(filters, cell_types)
     settings = load_settings(context.database)
+    key = facts_hash(facts, settings)
+
+    if not refresh:
+        cached = load_cached(context.database, dataset_id, key, data_version)
+        if cached is not None:
+            return PreparedExplanation(facts, data_version, key, dataset_id, None, cached)
+
     if settings.generator is None:
         raise HTTPException(status_code=422, detail="Choose a generator model.")
 
@@ -112,21 +153,67 @@ def prepare_explanation(
         cancelled=context.explanation_runs.start(dataset_id),
         fallback_generator=_fallback_choice(settings.generator, "generator", settings.use_fallback),
         fallback_judge=_fallback_choice(judge, "judge", settings.use_fallback),
+        max_corrections=settings.max_corrections,
     )
 
-    return PreparedExplanation(build_facts(filters, cell_types), data_version, dependencies)
+    return PreparedExplanation(facts, data_version, key, dataset_id, dependencies)
+
+
+def get_cached_explanation(
+    request: Request, dataset_id: int, filters: ComparisonFilters
+) -> CachedExplanationResponse:
+    """The saved explanation for these data and filters, if there is one. No model is called."""
+
+    context: AppContext = request.app.state.context
+
+    data_version, cell_types = load_for_request(
+        request, dataset_id, filters.collection, filters.cell_types, filters
+    )
+    key = facts_hash(build_facts(filters, cell_types), load_settings(context.database))
+
+    return CachedExplanationResponse(
+        explanation=load_cached(context.database, dataset_id, key, data_version)
+    )
 
 
 @router.post("/{dataset_id}", response_class=EventSourceResponse)
 def get_explanation(
+    request: Request,
     prepared: Annotated[PreparedExplanation, Depends(prepare_explanation)],
 ) -> Iterable[ServerSentEvent]:
-    """Server-sent events: "progress" ones, then "result", "failure" or "cancelled"."""
+    """Server-sent events: "progress" ones, then "result", "failure" or "cancelled".
 
+    A saved explanation for the same data is sent as a "result" with cached_at set.
+    Use ?refresh=true to write a new one.
+    """
+
+    if prepared.cached is not None:
+        yield ServerSentEvent(event="result", data=prepared.cached)
+        return
+
+    assert prepared.dependencies is not None
     events = stream_explanation(prepared.facts, prepared.data_version, prepared.dependencies)
 
     for event in events:
+        if isinstance(event, ExplanationResponse) and event.time_limit is None:
+            # An explanation that ran out of time is not saved: the next request tries again.
+            database: Database = request.app.state.context.database
+            database.save_explanation(
+                prepared.dataset_id,
+                prepared.facts_hash,
+                event.model_dump(mode="json"),
+                config.MAX_CACHED_EXPLANATIONS_PER_DATASET,
+            )
         yield ServerSentEvent(event=EVENT_NAMES[type(event)], data=event)
+
+
+@router.post("/{dataset_id}/cached")
+def check_cached_explanation(
+    cached: Annotated[CachedExplanationResponse, Depends(get_cached_explanation)],
+) -> CachedExplanationResponse:
+    """Same body as the explanation request. For when the page opens again."""
+
+    return cached
 
 
 @router.post("/{dataset_id}/cancel")

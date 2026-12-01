@@ -12,7 +12,7 @@ DB_PATH = APP_DATA_DIR / "genpath_explorer.sqlite3"
 
 # Increase this number every time the tables change and add a step to
 # Database.initialize() that upgrades databases from the previous version.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 DATASET_COLUMNS = """
@@ -157,6 +157,24 @@ ADD_CHOSEN_SIGNIFICANCE_SQL = """
 """
 
 
+# Added in schema version 4. The explanations already generated. facts_hash identifies the
+# facts the explanation was written from (see api/explanation.py).
+CREATE_EXPLANATIONS_SQL = """
+    CREATE TABLE explanations (
+        dataset_id INTEGER NOT NULL,
+        facts_hash TEXT NOT NULL,
+        response_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        PRIMARY KEY (dataset_id, facts_hash),
+
+        FOREIGN KEY (dataset_id)
+            REFERENCES datasets(id)
+            ON DELETE CASCADE
+    );
+"""
+
+
 class Database:
     def __init__(self, path: Path | None = None):
         self.path = path or DB_PATH
@@ -197,6 +215,9 @@ class Database:
 
             if version < 3:
                 self._run_step(conn, ADD_CHOSEN_SIGNIFICANCE_SQL, 3)
+
+            if version < 4:
+                self._run_step(conn, CREATE_EXPLANATIONS_SQL, 4)
 
             # Future upgrades go here, for example:
             # if version < 4:
@@ -506,6 +527,48 @@ class Database:
                 results.append(pathway)
 
             return results
+
+    # ------------------------------------------------------------ explanations
+
+    def save_explanation(
+        self, dataset_id: int, facts_hash: str, response: dict[str, Any], keep: int
+    ) -> None:
+        """Save (or replace) an explanation. Only the `keep` latest of the dataset stay."""
+
+        with self.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO explanations (dataset_id, facts_hash, response_json)
+                VALUES (?, ?, ?)
+                ON CONFLICT(dataset_id, facts_hash) DO UPDATE SET
+                    response_json = excluded.response_json,
+                    created_at = CURRENT_TIMESTAMP
+                """,
+                (dataset_id, facts_hash, json.dumps(response)),
+            )
+            conn.execute(
+                """
+                DELETE FROM explanations WHERE dataset_id = ? AND rowid NOT IN (
+                    SELECT rowid FROM explanations WHERE dataset_id = ?
+                    ORDER BY created_at DESC, rowid DESC LIMIT ?
+                )
+                """,
+                (dataset_id, dataset_id, keep),
+            )
+
+    def get_explanation(self, dataset_id: int, facts_hash: str) -> dict[str, Any] | None:
+        """The saved explanation (as a dict) with its "created_at", or None."""
+
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT response_json, created_at FROM explanations "
+                "WHERE dataset_id = ? AND facts_hash = ?",
+                (dataset_id, facts_hash),
+            ).fetchone()
+
+            if row is None:
+                return None
+            return {**json.loads(row["response_json"]), "cached_at": row["created_at"]}
 
     # ------------------------------------------------------------- preferences
 

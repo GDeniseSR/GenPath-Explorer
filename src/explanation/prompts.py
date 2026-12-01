@@ -2,6 +2,7 @@
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
+from src.api.models.explanation_models import ExplanationError
 from src.explanation.sections import Section, describe_for_judge, describe_section
 from src.facts import Facts
 
@@ -89,16 +90,7 @@ def summary_messages(facts: Facts, written: dict[Section, str]) -> list[BaseMess
 def full_messages(facts: Facts) -> list[BaseMessage]:
     """All four sections in a single prompt (for single_call providers)."""
 
-    data_blocks = [
-        ("Resumen (datos generales)", describe_section(facts, "summary")),
-        ("Similitudes", describe_section(facts, "similarities")),
-        ("Diferencias", describe_section(facts, "differences")),
-        ("Genes comunes", describe_section(facts, "common_genes")),
-    ]
-    formatted_data = "\n\n".join(
-        f"### {title}\n{_join(lines) if lines else 'Sin datos.'}"
-        for title, lines in data_blocks
-    )
+    formatted_data = _all_data(facts)
 
     tasks = "\n".join([
         f"- similarities: {SECTION_TASKS['similarities']}",
@@ -115,6 +107,90 @@ def full_messages(facts: Facts) -> list[BaseMessage]:
             f"Datos:\n{formatted_data}"
         ),
     ]
+
+
+SECTION_TITLES: dict[Section, str] = {
+    "summary": "Resumen",
+    "similarities": "Similitudes",
+    "differences": "Diferencias",
+    "common_genes": "Genes comunes",
+}
+DATA_TITLES: dict[Section, str] = {
+    "summary": "Resumen (datos generales)",
+    "similarities": "Similitudes",
+    "differences": "Diferencias",
+    "common_genes": "Genes comunes",
+}
+SEVERITY_ORDER = {"critical": 0, "serious": 1, "minor": 2}
+SEVERITY_NAMES = {"critical": "crítico", "serious": "grave", "minor": "menor"}
+
+
+def correction_messages(
+    facts: Facts, written: dict[Section, str], errors: list[ExplanationError]
+) -> list[BaseMessage]:
+    """The data, the explanation and its errors. Only the sections with errors are rewritten."""
+
+    blocking = [error for error in errors if error.severity != "minor"]
+    # The overall coverage error has no section: it comes from the omissions of every severity,
+    # so the sections of all of them are rewritten. Without any section, everything is.
+    to_fix = {error.section for error in blocking if error.section}
+    if any(error.section is None for error in blocking):
+        to_fix |= {error.section for error in errors if error.check == "omission" and error.section}
+    sections_to_fix = [s for s in SECTION_TITLES if s in to_fix or not to_fix]
+
+    # Only what the correction needs: the limits of some providers count the input tokens.
+    # The summary is always shown, because it is the one the model decides on.
+    shown = [s for s in SECTION_TITLES if s in sections_to_fix or s == "summary"]
+    explanation = "\n\n".join(
+        f"### {SECTION_TITLES[section]} (section: {section})\n{written[section]}"
+        for section in shown
+        if written.get(section)
+    )
+    data = "\n\n".join(
+        f"### {title}\n{_join(lines) if lines else 'Sin datos.'}"
+        for section, title in DATA_TITLES.items()
+        if section in shown
+        for lines in [describe_section(facts, section)]
+    )
+    own_errors = [e for e in errors if e.section is None or e.section in shown]
+    error_lines = "\n".join(
+        _describe_error(error)
+        for error in sorted(own_errors, key=lambda error: SEVERITY_ORDER[error.severity])
+    )
+    names = ", ".join(sections_to_fix)
+
+    return [
+        SystemMessage(GENERATOR_RULES),
+        HumanMessage(
+            "Una revisión encontró errores en la explicación. Corrígelos usando únicamente los datos.\n"
+            f"- Secciones con errores críticos o graves, que debes reescribir: {names}.\n"
+            "- Las demás secciones no se muestran: devuelve una lista vacía para ellas.\n"
+            "- Excepción: si el resumen (summary) ya no coincide con las secciones corregidas, "
+            "reescríbelo; si sigue siendo correcto, devuelve una lista vacía.\n"
+            "- Al reescribir una sección, mantén lo que ya es correcto y corrige también sus errores menores.\n\n"
+            f"Datos:\n{data}\n\n"
+            f"Explicación actual:\n{explanation}\n\n"
+            f"Errores:\n{error_lines}"
+        ),
+    ]
+
+
+def _describe_error(error: ExplanationError) -> str:
+    where = f" en {error.section}" if error.section else ""
+    quote = f' Fragmento: "{error.excerpt}"' if error.excerpt else ""
+    return f"- [{SEVERITY_NAMES[error.severity]}]{where}: {error.message}{quote}"
+
+
+def _all_data(facts: Facts) -> str:
+    data_blocks = [
+        ("Resumen (datos generales)", describe_section(facts, "summary")),
+        ("Similitudes", describe_section(facts, "similarities")),
+        ("Diferencias", describe_section(facts, "differences")),
+        ("Genes comunes", describe_section(facts, "common_genes")),
+    ]
+    return "\n\n".join(
+        f"### {title}\n{_join(lines) if lines else 'Sin datos.'}" for title, lines in data_blocks
+    )
 
 
 def judge_messages(facts: Facts, text: str) -> list[BaseMessage]:
