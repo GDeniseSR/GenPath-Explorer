@@ -11,12 +11,12 @@ WORDS_PER_FACT = 10
 GENERATOR_RULES = """\
 Explicas en español los resultados de un análisis GSEA. Usa únicamente los datos recibidos.
 
-1. Escribe los nombres de rutas, genes y tipos celulares exactamente como aparecen.
+1. Escribe los nombres de rutas, genes y tipos celulares exactamente como aparecen. No elimines ningun prefijo o caracter. Por ejemplo, mantener: HALLMARK_IL6_JAK_STAT3_SIGNALING.
 2. Expresa la dirección solo con "enriquecida" o "suprimida".
 3. Copia las cifras tal como aparecen, con coma decimal. No calcules cifras nuevas.
 4. No atribuyas causas, activación, inhibición ni conclusiones biológicas.
 5. Utiliza formato markdown.
-6. Escribe el título de cada sección (H2).
+6. Escribe el título de cada sección en título H2 ("Resumen", "Similitudes", "Diferencias" o "Genes comunes")
 7. Escribe párrafos breves, con subtítulos H3 o más pequeños. Utiliza listas con guiones en lugar de listas numeradas.
 8. Agrupa las rutas por sentido, amplitud (número de tipos celulares) y tipo celular en lugar de enumerarlas una a una con su NES y p-valor repetidos; incluye cifras de NES solo cuando aporten contexto.
 9. Evita repetir información redundante.
@@ -24,16 +24,16 @@ Explicas en español los resultados de un análisis GSEA. Usa únicamente los da
 
 SECTION_TASKS: dict[Section, str] = {
     "similarities": (
-        "Escribe la sección de similitudes: parecido entre tipos celulares y rutas con el mismo "
+        "Escribe la sección \"Similitudes\": parecido entre tipos celulares y rutas con el mismo "
         "sentido, agrupadas por sentido, amplitud y tipos celulares. Menciona todas las rutas."
     ),
     "differences": (
-        "Escribe la sección de diferencias: rutas con sentido opuesto o mezclado (indicando en "
+        "Escribe la sección \"Diferencias\": rutas con sentido opuesto o mezclado (indicando en "
         "qué tipos está enriquecida y en cuáles suprimida) y rutas específicas agrupadas por "
         "tipo celular y sentido. Menciona todas las rutas."
     ),
     "common_genes": (
-        "Escribe la sección de genes comunes, de forma breve. Menciona todos los genes recurrentes "
+        "Escribe la sección \"Genes comunes\", de forma breve. Menciona todos los genes recurrentes "
         "con su número de rutas y tipos celulares; puedes agrupar los que coincidan. No copies las "
         "listas de los datos: cita como máximo dos rutas por gen recurrente y tres genes por ruta. "
         "Un gen solo pertenece a las rutas y tipos celulares con los que aparece en los datos."
@@ -42,7 +42,7 @@ SECTION_TASKS: dict[Section, str] = {
 
 JUDGE_RULES = """\
 Revisas una explicación de resultados GSEA comparándola con los datos. Solo los datos son válidos.
-Las cifras exactas de NES y p-valores ya se validan por código.
+Las cifras exactas de NES y p-valores ya se validan por código, no marques como errores de groundness o consistency valores numéricos de NES o significancia.
 Busca:
 - groundedness: afirmaciones que los datos no respaldan.
 - consistency: afirmaciones que se contradicen entre sí o con los datos.
@@ -51,7 +51,7 @@ Gravedad:
 - critical: invenciones, dirección del enriquecimiento invertida, genes asociados a otra ruta.
 - serious: activación, inhibición, causas o conclusiones no respaldadas; contradicciones.
 - minor: imprecisiones, repeticiones u omisiones secundarias.
-Indica la sección afectada: summary (RESUMEN), similarities (SIMILITUDES), differences (DIFERENCIAS) o common_genes (GENES COMUNES).
+Indica la sección afectada: summary (Resumen), similarities (Similitudes), differences (Diferencias) o common_genes (Genes comunes).
 Si no hay problemas, devuelve una lista vacía."""
 
 
