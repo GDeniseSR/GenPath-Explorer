@@ -6,6 +6,14 @@ from src.app_context import AppContext
 from src.paths import FRONTEND_DIR
 
 
+class FrontendFiles(StaticFiles):
+    """Never reuse a cached copy without asking the server first."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
 def create_app(context: AppContext):
     app = FastAPI()
     app.state.context = context
@@ -15,6 +23,6 @@ def create_app(context: AppContext):
     app.include_router(explanation.router, prefix="/api")
 
     if FRONTEND_DIR.is_dir():
-        app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+        app.mount("/", FrontendFiles(directory=FRONTEND_DIR, html=True), name="frontend")
 
     return app
