@@ -16,9 +16,9 @@ from src.api.models.explanation_models import FallbackEvent, ModelChoice, Provid
 from src.explanation import config
 from src.explanation.chat_models import ModelCallError, OutOfTimeError, ask_model
 from src.explanation.dependencies import NodeRuntime
+from src.explanation.facts import Facts
 from src.explanation.sections import Section
 from src.explanation.tracing import current_span
-from src.facts import Facts
 
 
 class GenerationInput(TypedDict):

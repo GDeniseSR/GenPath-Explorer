@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from typing import Literal, get_args
 
-from src.facts import Facts, PathwayFacts
+from src.explanation.facts import Facts, PathwayFacts
 
 Section = Literal["summary", "similarities", "differences", "common_genes"]
 

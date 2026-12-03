@@ -9,10 +9,10 @@ from src.api.models.explanation_models import (
     ErrorSeverity,
     ExplanationError,
 )
+from src.explanation.facts import Facts
 from src.explanation.schemas import JudgeReport
 from src.explanation.sections import Section, pattern_counts
 from src.explanation.tracing import errors_for_trace, span
-from src.facts import Facts
 
 PATHWAY_PATTERN = re.compile(r"\b[A-Z0-9]+(?:_[A-Z0-9]+)+\b")
 GENE_PATTERN = re.compile(r"(?<![\w-])[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)*(?![\w-])")

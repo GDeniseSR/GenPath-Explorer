@@ -13,10 +13,10 @@ from src.api.models.explanation_models import (
 )
 from src.explanation.cancellation import ExplanationCancelledError
 from src.explanation.dependencies import ExplanationDependencies
+from src.explanation.facts import Facts
 from src.explanation.graph import build_explanation_graph
 from src.explanation.section_writer import write_explanation
 from src.explanation.tracing import TraceRun, errors_for_trace
-from src.facts import Facts
 
 ExplanationEvent = (
     ProgressEvent | FallbackEvent | ExplanationResponse | ExplanationFailure | ExplanationCancelled

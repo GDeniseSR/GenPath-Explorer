@@ -44,7 +44,7 @@ from src.explanation.llm_providers import (
     same_provider_fallback_model,
 )
 from src.explanation.service import stream_explanation
-from src.facts import Facts, build_facts
+from src.explanation.facts import Facts, build_facts
 from src.filters import ComparisonFilters
 
 router = APIRouter(prefix="/explanation", tags=["explanation"])

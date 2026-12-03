@@ -11,7 +11,7 @@ from src.explanation.sections import (
     describe_section,
     marker,
 )
-from src.facts import Facts
+from src.explanation.facts import Facts
 
 BASE_WORDS = 40
 WORDS_PER_FACT = 10
