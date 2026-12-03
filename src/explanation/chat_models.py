@@ -34,6 +34,7 @@ from src.api.models.explanation_models import ModelChoice, ModelErrorKind, Provi
 from src.explanation import config
 from src.explanation.cancellation import ExplanationCancelledError
 from src.explanation.llm_providers import AllowedProvider, get_api_key
+from src.explanation.tracing import Span, messages_for_trace, span
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,7 @@ class ModelCallError(Exception):
         super().__init__(f"{choice.provider}/{choice.model_id}: {kind}")
         self.kind = kind
         self.choice = choice
+        self.failures: list[dict] = []  # What each failed attempt said, for the traces.
 
     def report(self, role: Literal["generator", "judge"]) -> ProviderError:
         """The error as the user receives it."""
@@ -181,10 +183,49 @@ def ask_model[SchemaType: BaseModel](
 
     With `parse`, the text goes through it and its result is returned. If it raises
     InvalidOutputError the answer is an "invalid_output", like a truncated one.
-    run_name identifies the call in the traces. Raises OutOfTimeError,
-    ModelCallError or ExplanationCancelledError.
+    run_name is the name of the call in the traces: one span for the whole call, with its
+    retries as events. Raises OutOfTimeError, ModelCallError or ExplanationCancelledError.
     """
 
+    with span(
+        run_name,
+        kind="LLM",
+        inputs={"messages": messages_for_trace(messages)},
+        structured=schema is not None,
+        timeout_seconds=timeout_seconds,
+        seconds_left=round(deadline - time.monotonic(), 1),
+        max_output_tokens=max_output_tokens,
+    ) as trace:
+        trace.llm_call(choice.provider, choice.model_id)
+        usage: dict[str, Any] = {"input": 0, "output": 0, "attempts": 0, "failures": []}
+        try:
+            result = _ask_model_with_retries(
+                choice, messages, schema, parse, create_model, timeout_seconds, deadline,
+                max_output_tokens, cancelled, trace, usage,
+            )
+        except ModelCallError as error:
+            error.failures = usage["failures"]
+            raise
+        finally:
+            trace.attributes(attempts=usage["attempts"])
+            trace.tokens(usage["input"], usage["output"])
+        trace.outputs(result)
+        return result
+
+
+def _ask_model_with_retries(
+    choice: ModelChoice,
+    messages: list[BaseMessage],
+    schema: type[BaseModel] | None,
+    parse: Callable[[str], Any] | None,
+    create_model: ModelFactory,
+    timeout_seconds: float,
+    deadline: float,
+    max_output_tokens: int,
+    cancelled: threading.Event | None,
+    trace: Span,
+    usage: dict[str, Any],
+) -> Any:
     output_tokens = max_output_tokens
     transient_retries = 0
     invalid_retries = 0
@@ -207,13 +248,18 @@ def ask_model[SchemaType: BaseModel](
         )
 
         last_error: Exception | None = None
+        usage["attempts"] += 1
+        attempt = usage["attempts"]
 
         try:
-            reply = runnable.invoke(messages, config={"run_name": run_name})
+            reply = runnable.invoke(messages)
         except Exception as error:
             kind = classify_error(error)
             if kind is None:  # A bug, not a problem of the provider.
                 raise
+            details = describe_exception(error)
+            usage["failures"].append({"attempt": attempt, "kind": kind, **details})
+            trace.event("attempt_failed", attempt=attempt, kind=kind, **details)
             if kind == "timeout":
                 raise OutOfTimeError from error
             last_error = error
@@ -224,6 +270,10 @@ def ask_model[SchemaType: BaseModel](
             else:
                 raw, parsed = reply, reply.text.strip()
 
+            _add_usage(usage, raw)
+            finish_reason = raw.response_metadata.get("finish_reason")
+            trace.attributes(finish_reason=finish_reason)
+
             # A truncated answer can still be parsed, with its text cut off.
             if parsed and not _is_truncated(raw):
                 if schema is not None or parse is None:
@@ -231,8 +281,21 @@ def ask_model[SchemaType: BaseModel](
                 try:
                     return parse(parsed)
                 except InvalidOutputError as error:
+                    usage["failures"].append({"attempt": attempt, "kind": "invalid_output", "error": str(error)})
+                    trace.event("attempt_failed", attempt=attempt, kind="invalid_output",
+                                error=f"Unusable answer: {error}", answer=raw.text)
                     logger.warning("Unusable answer of %s: %s", choice.model_id, error)
             else:
+                reason = "Truncated answer" if parsed else "Empty or unparsable answer"
+                parsing_error = reply.get("parsing_error") if schema is not None else None
+                usage["failures"].append(
+                    {"attempt": attempt, "kind": "invalid_output", "error": reason,
+                     "parsing_error": str(parsing_error) if parsing_error else None}
+                )
+                trace.event(
+                    "attempt_failed", attempt=attempt, kind="invalid_output", error=reason,
+                    finish_reason=finish_reason, parsing_error=parsing_error, answer=raw.text,
+                )
                 logger.warning("Invalid or truncated answer of %s", choice.model_id)
             kind = "invalid_output"
 
@@ -262,9 +325,40 @@ def ask_model[SchemaType: BaseModel](
                 wait_seconds = _backoff_delay(transient_retries)
 
         if deadline - time.monotonic() - wait_seconds < config.MIN_CALL_SECONDS:
+            trace.event("gave_up", kind=kind, reason="no time left for another attempt")
             raise ModelCallError(kind, choice)
 
+        trace.event(
+            "retry", kind=kind, wait_seconds=round(wait_seconds, 1), next_max_output_tokens=output_tokens
+        )
         _wait_or_cancel(wait_seconds, cancelled)
+
+
+def describe_exception(error: BaseException) -> dict[str, Any]:
+    """What a provider said, as plain values for the traces: type, message, status, body, headers."""
+
+    response = getattr(error, "response", None)
+    headers = getattr(response, "headers", None) or getattr(error, "headers", None)
+    details: dict[str, Any] = {
+        "error_type": f"{type(error).__module__}.{type(error).__qualname__}",
+        "error": str(error)[:2000],
+        "status_code": getattr(error, "status_code", None) or getattr(response, "status_code", None),
+        "body": getattr(error, "body", None),
+        "retry_after": _get_header(headers, "retry-after") or _get_header(headers, "retry-after-ms"),
+        "request_id": _get_header(headers, "x-request-id"),
+        "cause": (
+            f"{type(error.__cause__).__name__}: {error.__cause__}" if error.__cause__ is not None else None
+        ),
+    }
+    return {key: value for key, value in details.items() if value is not None}
+
+
+def _add_usage(usage: dict[str, Any], raw: BaseMessage) -> None:
+    """The tokens of every attempt count: a retried call is paid again."""
+
+    metadata = getattr(raw, "usage_metadata", None) or {}
+    usage["input"] += metadata.get("input_tokens", 0)
+    usage["output"] += metadata.get("output_tokens", 0)
 
 
 def classify_error(error: Exception) -> ModelErrorKind | Literal["timeout"] | None:

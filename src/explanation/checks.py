@@ -11,6 +11,7 @@ from src.api.models.explanation_models import (
 )
 from src.explanation.schemas import JudgeReport
 from src.explanation.sections import Section, pattern_counts
+from src.explanation.tracing import errors_for_trace, span
 from src.facts import Facts
 
 PATHWAY_PATTERN = re.compile(r"\b[A-Z0-9]+(?:_[A-Z0-9]+)+\b")
@@ -58,15 +59,29 @@ class KnownContent:
 def check_explanation(facts: Facts, sections: dict[Section, str]) -> list[ExplanationError]:
     known = KnownContent.from_facts(facts)
 
-    invented = [
-        error
-        for section, text in sections.items()
-        for line in text.splitlines()
-        if (stripped := line.strip())
-        for error in _check_item(stripped, known, section)
-    ]
+    with span(
+        "invented content",
+        inputs={
+            "known_pathways": len(known.pathways),
+            "known_genes": len(known.genes),
+            "known_numbers": len(known.numbers),
+            "lines_checked": sum(1 for text in sections.values() for line in text.splitlines() if line.strip()),
+        },
+    ) as trace:
+        invented = [
+            error
+            for section, text in sections.items()
+            for line in text.splitlines()
+            if (stripped := line.strip())
+            for error in _check_item(stripped, known, section)
+        ]
+        trace.outputs(errors_for_trace(invented))
 
-    return invented + _check_omissions(facts, "\n".join(sections.values()))
+    with span("omissions") as trace:
+        omissions = _check_omissions(facts, "\n".join(sections.values()))
+        trace.outputs(errors_for_trace(omissions))
+
+    return invented + omissions
 
 
 def errors_from_judge(report: JudgeReport, sections: dict[Section, str]) -> list[ExplanationError]:

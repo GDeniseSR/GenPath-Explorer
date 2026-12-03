@@ -25,13 +25,20 @@ from src.api.models.explanation_models import (
 from src.explanation import config
 from src.explanation.chat_models import ModelCallError, OutOfTimeError, ask_model
 from src.explanation.checks import check_explanation, errors_from_judge
-from src.explanation.corrections import Attempt, correct, has_blocking_errors, is_better
+from src.explanation.corrections import (
+    Attempt,
+    correct,
+    count_errors,
+    has_blocking_errors,
+    is_better,
+)
 from src.explanation.dependencies import ExplanationDependencies, NodeRuntime
 from src.explanation.generation import GenerationOutput, Writer
 from src.explanation.pathway_names import prettify_pathways
 from src.explanation.prompts import judge_messages
 from src.explanation.schemas import JudgeReport
 from src.explanation.sections import complete_sections, render_text
+from src.explanation.tracing import Span, current_span, errors_for_trace, span
 from src.facts import Facts
 
 # Problems of the judge that the user must know about. The others only turn the judge off.
@@ -63,15 +70,55 @@ class ExplanationState(GenerationOutput):
 def check(state: ExplanationState, runtime: NodeRuntime) -> dict:
     runtime.context.stop_if_cancelled()
 
-    sections = complete_sections(state["facts"], state["sections"])
-    return {"code_errors": check_explanation(state["facts"], sections)}
+    with span(
+        f"check ({_version(state)})",
+        inputs={"section_lengths": {name: len(text) for name, text in state["sections"].items()}},
+    ) as trace:
+        sections = complete_sections(state["facts"], state["sections"])
+        errors = check_explanation(state["facts"], sections)
+        trace.outputs(errors_for_trace(errors))
+        return {"code_errors": errors}
 
 
 def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
+    runtime.context.stop_if_cancelled()
+
+    with span(f"judge ({_version(state)})") as trace:
+        update = _judge(state, runtime, trace)
+        trace.outputs(
+            {
+                "judge_used": update["judge_used"],
+                "judge_timed_out": update["judge_timed_out"],
+                "model_errors": [f"{e.provider}/{e.model_id}: {e.kind}" for e in update.get("model_errors", [])],
+                "fallbacks": len(update.get("fallbacks", [])),
+                "findings": errors_for_trace(update["judge_errors"]),
+            }
+        )
+        return update
+
+
+def _trace_judge_failure(trace: Span, error: ModelCallError) -> None:
+    trace.event(
+        "judge_model_failed",
+        model=f"{error.choice.provider}/{error.choice.model_id}",
+        kind=error.kind,
+        reported_to_user=error.kind in REPORTED_JUDGE_ERRORS,
+        failures=error.failures,
+    )
+
+
+def _judge(state: ExplanationState, runtime: NodeRuntime, trace: Span) -> dict:
     dependencies = runtime.context
-    dependencies.stop_if_cancelled()
 
     if dependencies.judge is None or not state["sections"] or state["model_errors"]:
+        trace.attributes(
+            skipped_because=(
+                "no judge model chosen" if dependencies.judge is None
+                else "the generator wrote no sections" if not state["sections"]
+                else "the generator failed"
+            ),
+            generator_errors=state["model_errors"],
+        )
         return {"judge_used": False, "judge_timed_out": False, "judge_errors": []}
 
     runtime.stream_writer(ProgressEvent(step="judging"))
@@ -85,7 +132,7 @@ def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
             choice,
             messages,
             schema=JudgeReport,
-            run_name="review",
+            run_name="judge review",
             create_model=dependencies.create_model,
             timeout_seconds=config.JUDGE_TIMEOUT_SECONDS,
             deadline=dependencies.deadline,
@@ -100,8 +147,10 @@ def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
     try:
         report = call_judge(current_choice)
     except OutOfTimeError:
+        trace.attributes(skipped_because="out of time")
         return {"judge_used": False, "judge_timed_out": True, "judge_errors": []}
     except ModelCallError as error:
+        _trace_judge_failure(trace, error)
         last_error = error
         all_errors = [error]
         for fallback_choice in dependencies.fallback_judges:
@@ -121,18 +170,31 @@ def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
             )
             runtime.stream_writer(event)
             fallbacks.append(event)
+            current_span().event(
+                "fallback",
+                reason=last_error.kind,
+                from_model=f"{current_choice.provider}/{current_choice.model_id}",
+                to_model=f"{fallback_choice.provider}/{fallback_choice.model_id}",
+            )
             current_choice = fallback_choice
 
             try:
                 report = call_judge(fallback_choice)
                 break
             except OutOfTimeError:
+                trace.attributes(skipped_because="out of time (fallback judge)")
                 return {"judge_used": False, "judge_timed_out": True, "judge_errors": [], "fallbacks": fallbacks}
             except ModelCallError as fallback_error:
+                _trace_judge_failure(trace, fallback_error)
                 last_error = fallback_error
                 all_errors.append(fallback_error)
 
         if report is None:
+            silent = [e.kind for e in all_errors if e.kind not in REPORTED_JUDGE_ERRORS]
+            trace.attributes(
+                skipped_because="every judge model failed"
+                + (f"; not shown to the user (kinds {silent}): the judge is only turned off" if silent else "")
+            )
             # Every failed model is reported (the primary first), not only the last one.
             reported = [e.report("judge") for e in all_errors if e.kind in REPORTED_JUDGE_ERRORS]
             return {
@@ -157,29 +219,93 @@ def evaluate(state: ExplanationState, runtime: NodeRuntime) -> dict:
     dependencies = runtime.context
     dependencies.stop_if_cancelled()
 
-    attempt = Attempt(
-        sections=dict(state["sections"]),
-        errors=[*state["code_errors"], *state["judge_errors"]],
-        judge_used=state["judge_used"],
-        judge_timed_out=state.get("judge_timed_out", False),
-    )
-    best = state.get("best")
-    if is_better(attempt, best):
-        best = attempt
+    with span(f"evaluate ({_version(state)})") as trace:
+        attempt = Attempt(
+            sections=dict(state["sections"]),
+            errors=[*state["code_errors"], *state["judge_errors"]],
+            judge_used=state["judge_used"],
+            judge_timed_out=state.get("judge_timed_out", False),
+        )
+        previous_best = state.get("best")
+        best = previous_best
+        improved = is_better(attempt, best)
+        if improved:
+            best = attempt
 
-    needs_correction = (
-        has_blocking_errors(best["errors"])
-        and not state["model_errors"]
-        and not state.get("correction_stopped", False)
-        and state.get("corrections_used", 0) < dependencies.max_corrections
-        and dependencies.deadline - time.monotonic() >= config.MIN_CALL_SECONDS
-    )
-    return {"best": best, "needs_correction": needs_correction}
+        # Each condition on its own, so the trace says which one stopped the corrections.
+        conditions = {
+            "has_blocking_errors": has_blocking_errors(best["errors"]),
+            "no_model_errors": not state["model_errors"],
+            "correction_not_failed": not state.get("correction_stopped", False),
+            "corrections_left": dependencies.max_corrections - state.get("corrections_used", 0),
+            "seconds_left": round(dependencies.deadline - time.monotonic(), 1),
+        }
+        needs_correction = (
+            conditions["has_blocking_errors"]
+            and conditions["no_model_errors"]
+            and conditions["correction_not_failed"]
+            and conditions["corrections_left"] > 0
+            and conditions["seconds_left"] >= config.MIN_CALL_SECONDS
+        )
+
+        trace.inputs(
+            {
+                "this_attempt": _counts(attempt),
+                "best_before": _counts(previous_best) if previous_best else None,
+            }
+        )
+        trace.outputs(
+            {
+                "this_attempt_is_better": improved,
+                "best_now": _counts(best),
+                "decision": "correct" if needs_correction else "finalize",
+                "why": _decision_reason(conditions, needs_correction),
+                "conditions": conditions,
+            }
+        )
+        return {"best": best, "needs_correction": needs_correction}
+
+
+def _counts(attempt: Attempt) -> dict:
+    critical, serious, minor = count_errors(attempt["errors"])
+    return {"critical": critical, "serious": serious, "minor": minor, "judge_used": attempt["judge_used"]}
+
+
+def _decision_reason(conditions: dict, needs_correction: bool) -> str:
+    if needs_correction:
+        return "The best attempt still has critical or serious errors, and there are corrections and time left."
+    if not conditions["has_blocking_errors"]:
+        return "No critical or serious errors."
+    if not conditions["no_model_errors"]:
+        return "A model failed: no correction is tried."
+    if not conditions["correction_not_failed"]:
+        return "The last correction failed."
+    if conditions["corrections_left"] <= 0:
+        return "No corrections left."
+    return "Not enough time for another model call."
 
 
 def finalize(state: ExplanationState, runtime: NodeRuntime) -> dict:
     runtime.context.stop_if_cancelled()
 
+    with span("finalize") as trace:
+        update = _finalize(state)
+        result = update["result"]
+        response = result if isinstance(result, ExplanationResponse) else result.partial
+        trace.outputs(
+            {
+                "result": "explanation" if isinstance(result, ExplanationResponse) else "failure",
+                "verified": response.verification.verified if response else None,
+                "corrections_used": state.get("corrections_used", 0),
+                "text_chars": len(response.text) if response else 0,
+                "remaining_errors": errors_for_trace(state["best"]["errors"]) if state.get("best") else None,
+                "failure": None if isinstance(result, ExplanationResponse) else result.error.model_dump(),
+            }
+        )
+        return update
+
+
+def _finalize(state: ExplanationState) -> dict:
     best = state["best"]  # The best attempt, not necessarily the last one.
     sections = complete_sections(state["facts"], best["sections"])
 
@@ -258,6 +384,15 @@ def build_explanation_graph(writer: Writer) -> CompiledStateGraph:
 
 
 # ------------------------------------------------------------------ helpers
+
+def _version(state: ExplanationState) -> str:
+    """Which text a check, judge or evaluate step is about, for the names in the traces."""
+
+    used = state.get("corrections_used", 0)
+    if state.get("correction_stopped"):
+        return "after failed correction"
+    return f"after correction {used}" if used else "original"
+
 
 def _time_limit_report(state: ExplanationState, best: Attempt) -> TimeLimitReport | None:
     timed_out_sections = state["timed_out_sections"]

@@ -6,6 +6,7 @@ GenerationOutput. Nothing else in the graph depends on how it writes.
 """
 
 import operator
+import time
 from collections.abc import Callable
 from typing import Annotated, TypedDict
 
@@ -16,6 +17,7 @@ from src.explanation import config
 from src.explanation.chat_models import ModelCallError, OutOfTimeError, ask_model
 from src.explanation.dependencies import NodeRuntime
 from src.explanation.sections import Section
+from src.explanation.tracing import current_span
 from src.facts import Facts
 
 
@@ -44,10 +46,12 @@ def call_generator(
     choice: ModelChoice | None = None,
     max_output_tokens: int = config.MAX_OUTPUT_TOKENS,
     timeout_seconds: float = config.GENERATOR_TIMEOUT_SECONDS,
+    run_name: str | None = None,
 ) -> GenerationOutput:
     """One call to the generator. Its answer, or its problem, as a GenerationOutput.
 
     sections are the ones this call has to write: they are reported if the time runs out.
+    run_name is the name of the call in the traces.
     read_sections splits the plain-text answer into sections (see read_marked_sections). It
     raises InvalidOutputError when a section is missing, which ask_model treats as an
     "invalid_output": one retry, then the fallback chain. Without it, the whole answer is
@@ -57,7 +61,8 @@ def call_generator(
     dependencies = runtime.context
     dependencies.stop_if_cancelled()
     model_choice = choice or dependencies.generator
-    run_name = f"write {', '.join(sections)}"
+    # The name of the call in the traces.
+    run_name = run_name or (f"write {sections[0]}" if len(sections) == 1 else "write all sections")
 
     try:
         written = ask_model(
@@ -71,12 +76,29 @@ def call_generator(
             max_output_tokens=max_output_tokens,
             cancelled=dependencies.cancelled,
         )
-    except OutOfTimeError:
+    except OutOfTimeError as error:
+        current_span().event(
+            "out_of_time", run_name=run_name, sections=sections,
+            seconds_left=round(dependencies.deadline - time.monotonic(), 1),
+            cause=repr(error.__cause__) if error.__cause__ else "deadline reached before or between attempts",
+        )
         return _output(timed_out_sections=sections)
     except ModelCallError as error:
+        current_span().event("model_failed", model=error.choice.model_id, kind=error.kind, failures=error.failures)
         return _output(model_errors=[error.report("generator")])
 
     return _output(sections={section: text for section, text in written.items() if text})
+
+
+def describe_output(output: GenerationOutput) -> dict:
+    """A generation output as plain facts, for the traces."""
+
+    return {
+        "sections_written": {name: len(text) for name, text in output["sections"].items()},
+        "timed_out_sections": output["timed_out_sections"],
+        "model_errors": [f"{e.provider}/{e.model_id}: {e.kind}" for e in output["model_errors"]],
+        "fallbacks": len(output.get("fallbacks", [])),
+    }
 
 
 def merge_outputs(outputs: list[GenerationOutput]) -> GenerationOutput:

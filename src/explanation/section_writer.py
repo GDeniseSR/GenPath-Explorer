@@ -14,23 +14,39 @@ from src.explanation.generation import (
     GenerationInput,
     GenerationOutput,
     call_generator,
+    describe_output,
     merge_outputs,
 )
 from src.explanation.llm_providers import get_generation_mode
 from src.explanation.prompts import full_messages, section_messages, summary_messages
 from src.explanation.sections import MARKED_SECTIONS, Section, describe_section, marker
+from src.explanation.tracing import current_span, span
 
 BODY_SECTIONS: tuple[Section, ...] = ("similarities", "differences", "common_genes")
 
 
 def write_explanation(state: GenerationInput, runtime: NodeRuntime) -> GenerationOutput:
     dependencies = runtime.context
-    result, failed_section = _run_attempt(state, runtime, dependencies.generator)
+    generator = dependencies.generator
+    facts = state["facts"]
 
-    if not _should_fallback(result, dependencies):
+    with span(
+        "generate",
+        inputs={
+            "model": f"{generator.provider}/{generator.model_id}",
+            "mode": get_generation_mode(generator.provider),
+            "pathways": len(facts["pathways"]),
+            "sections_with_data": [s for s in BODY_SECTIONS if describe_section(facts, s)],
+            "fallback_models": [f"{c.provider}/{c.model_id}" for c in dependencies.fallback_generators],
+        },
+    ) as trace:
+        result, failed_section = _run_attempt(state, runtime, dependencies.generator)
+
+        if _should_fallback(result, dependencies):
+            result = _run_fallback(state, runtime, result, failed_section)
+
+        trace.outputs(describe_output(result))
         return result
-
-    return _run_fallback(state, runtime, result, failed_section)
 
 
 def write_full(
@@ -244,6 +260,14 @@ def _run_fallback(
         )
         runtime.stream_writer(event)
         fallbacks.append(event)
+        current_span().event(
+            "fallback",
+            reason=err.kind,
+            section=current_failed_section,
+            from_model=f"{event.from_model.provider}/{event.from_model.model_id}",
+            to_model=f"{fallback_choice.provider}/{fallback_choice.model_id}",
+            keeps_sections=sorted(merged_sections),
+        )
 
         last_result, current_failed_section = _run_attempt(
             state, runtime, fallback_choice, existing_sections=merged_sections

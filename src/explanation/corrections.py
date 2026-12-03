@@ -11,10 +11,11 @@ from src.api.models.explanation_models import (
 )
 from src.explanation import config
 from src.explanation.dependencies import NodeRuntime
-from src.explanation.generation import call_generator
+from src.explanation.generation import call_generator, describe_output
 from src.explanation.prompts import correction_messages
 from src.explanation.section_writer import read_marked_sections
 from src.explanation.sections import Section
+from src.explanation.tracing import current_span, errors_for_trace, span
 
 
 class Attempt(TypedDict):
@@ -57,6 +58,31 @@ def correct(state, runtime: NodeRuntime) -> dict:
 
     best: Attempt = state["best"]
     number = state.get("corrections_used", 0) + 1
+
+    with span(
+        f"correct {number}",
+        inputs={
+            "errors_to_fix": errors_for_trace(best["errors"]),
+            "sections": list(best["sections"]),
+            "model": f"{dependencies.generator.provider}/{dependencies.generator.model_id}",
+        },
+    ) as trace:
+        update = _correct(state, runtime, best, number)
+        trace.outputs(
+            {
+                "outcome": "stopped: the correction failed" if update.get("correction_stopped") else "rewritten",
+                "sections_changed": [
+                    name for name, text in update.get("sections", {}).items()
+                    if text != best["sections"].get(name)
+                ],
+                "fallbacks": len(update["fallbacks"]),
+            }
+        )
+        return update
+
+
+def _correct(state, runtime: NodeRuntime, best: Attempt, number: int) -> dict:
+    dependencies = runtime.context
     runtime.stream_writer(ProgressEvent(step="correcting", correction=number))
 
     messages = correction_messages(state["facts"], best["sections"], best["errors"])
@@ -70,6 +96,7 @@ def correct(state, runtime: NodeRuntime) -> dict:
             choice=choice,
             max_output_tokens=config.FULL_OUTPUT_TOKENS,
             timeout_seconds=config.FULL_GENERATOR_TIMEOUT_SECONDS,
+            run_name="rewrite sections",
         )
 
     result = call()
@@ -94,8 +121,16 @@ def correct(state, runtime: NodeRuntime) -> dict:
         )
         runtime.stream_writer(event)
         fallbacks.append(event)
+        current_span().event(
+            "fallback",
+            reason=errors[0].kind,
+            from_model=f"{current.provider}/{current.model_id}",
+            to_model=f"{fallback_choice.provider}/{fallback_choice.model_id}",
+        )
         current = fallback_choice
         result = call(fallback_choice)
+
+    current_span().attributes(result=describe_output(result))
 
     # A failed call (time, provider) is not reported: the best attempt is still a valid text.
     if not result["sections"]:

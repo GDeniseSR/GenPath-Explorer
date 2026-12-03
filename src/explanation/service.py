@@ -1,5 +1,7 @@
 """Runs the explanation graph and reports what happens."""
 
+import sys
+import time
 from collections.abc import Iterator
 
 from src.api.models.explanation_models import (
@@ -13,6 +15,7 @@ from src.explanation.cancellation import ExplanationCancelledError
 from src.explanation.dependencies import ExplanationDependencies
 from src.explanation.graph import build_explanation_graph
 from src.explanation.section_writer import write_explanation
+from src.explanation.tracing import TraceRun, errors_for_trace
 from src.facts import Facts
 
 ExplanationEvent = (
@@ -27,22 +30,76 @@ def stream_explanation(
 ) -> Iterator[ExplanationEvent]:
     """Progress events while the graph runs, and one final event."""
 
+    generator, judge = dependencies.generator, dependencies.judge
+    run = TraceRun(
+        "explanation",  # The name of the trace.
+        inputs={
+            "generator": f"{generator.provider}/{generator.model_id}",
+            "judge": f"{judge.provider}/{judge.model_id}" if judge else None,
+            "pathways": len(facts["pathways"]),
+            "cell_types": len(facts["cell_types"]),
+            "recurring_genes": len(facts["recurring_genes"]),
+            "max_corrections": dependencies.max_corrections,
+            "time_budget_seconds": round(dependencies.deadline - time.monotonic(), 1),
+        },
+    )
     final_state = {}
 
     try:
-        stream = explanation_graph.stream(
-            {"facts": facts, "data_version": data_version},
-            context=dependencies,
-            config={"run_name": "explanation"},  # The name of the trace.
-            stream_mode=["custom", "values"],
+        try:
+            stream = explanation_graph.stream(
+                {"facts": facts, "data_version": data_version},
+                context=dependencies,
+                stream_mode=["custom", "values"],
+            )
+            for mode, chunk in run.iterate(stream):
+                if mode == "custom":
+                    yield chunk
+                else:
+                    final_state = chunk
+        except ExplanationCancelledError:
+            run.root.outputs({"result": "cancelled"})
+            run.finish_trace(
+                request_preview="explanation", response_preview="cancelled", result="cancelled"
+            )
+            run.close()
+            yield ExplanationCancelled()
+            return
+
+        result = final_state["result"]
+        _describe_result(run, result)
+        run.close()
+        yield result
+    finally:
+        run.close(sys.exc_info()[1])  # Does nothing if it is already closed.
+
+
+def _describe_result(run: TraceRun, result: ExplanationResponse | ExplanationFailure) -> None:
+    """The verdict in the root span, and the tags and previews that the trace list shows."""
+
+    if isinstance(result, ExplanationFailure):
+        run.root.outputs({"result": "failure", "errors": [e.model_dump() for e in result.errors]})
+        run.finish_trace(
+            request_preview="explanation", response_preview=f"failure: {result.error.kind}", result="failure"
         )
-        for mode, chunk in stream:
-            if mode == "custom":
-                yield chunk
-            else:
-                final_state = chunk
-    except ExplanationCancelledError:
-        yield ExplanationCancelled()
         return
 
-    yield final_state["result"]
+    verification = result.verification
+    verdict = "verified" if verification.verified else "with errors"
+    run.root.outputs(
+        {
+            "result": verdict,
+            "corrections_used": verification.corrections_used,
+            "judge_used": verification.judge_used,
+            "fallbacks": len(result.fallbacks),
+            "time_limit": result.time_limit,
+            "remaining_errors": errors_for_trace(verification.errors),
+            "text": result.text,
+        }
+    )
+    run.finish_trace(
+        request_preview=f"{len(result.facts['pathways'])} pathways",
+        response_preview=f"{verdict}, {verification.corrections_used} corrections",
+        result=verdict,
+        corrections=verification.corrections_used,
+    )

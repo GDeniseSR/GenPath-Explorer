@@ -71,7 +71,7 @@ MAX_PARALLEL_CALLS = 3
 # Provider error kinds that trigger falling back to an alternative model/provider.
 FALLBACK_ERROR_KINDS = ("rate_limit", "unavailable", "invalid_output")
 
-# Whether to record LangChain/LangGraph runs as MLflow traces when mlflow is installed.
+# Whether to record the explanation steps as MLflow traces when mlflow is installed.
 TRACING_ENABLED = True
 
 # Name of the MLflow experiment where explanation traces are stored.
