@@ -39,7 +39,7 @@ DEFAULT_FALLBACK_MODELS: dict[AllowedProvider, dict[Literal["generator", "judge"
     },
     "groq": {
         "generator": "openai/gpt-oss-120b",
-        "judge": "openai/gpt-oss-20b",
+        "judge": "openai/gpt-oss-120b",
     },
 }
 
@@ -60,7 +60,7 @@ def same_provider_fallback_model(provider: AllowedProvider, model_id: str) -> st
                 return "openai/gpt-oss-20b"
             if model_id == "openai/gpt-oss-20b":
                 return "openai/gpt-oss-120b"
-            return "openai/gpt-oss-20b"
+            return "openai/gpt-oss-120b"
 
 
 def is_api_key_set(provider: AllowedProvider) -> bool:

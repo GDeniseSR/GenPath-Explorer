@@ -45,6 +45,36 @@ class Launcher:
         finally:
             self.stop_server()
 
+
+    @staticmethod
+    def configure_webview(window):
+        if sys.platform != "win32":
+            return
+
+        try:
+            native = getattr(window, "native", None)
+            wv = getattr(native, "webview", None)
+            if wv is None:
+                return
+
+            def apply():
+                core = getattr(wv, "CoreWebView2", None)
+                if core is not None:
+                    core.Settings.AreDefaultContextMenusEnabled = True
+                    core.Settings.AreBrowserAcceleratorKeysEnabled = True
+                    core.Settings.AreDevToolsEnabled = False
+                    core.Settings.IsStatusBarEnabled = False
+
+            if getattr(wv, "InvokeRequired", False):
+                from System import Action # type: ignore  # noqa: I001
+
+                wv.BeginInvoke(Action(apply))
+            else:
+                apply()
+        except Exception as exc:  # noqa: BLE001
+            print(f"Could not configure webview: {exc!r}") # TODO: add logger
+
+
     def boot(self):
         try:
             started = time.monotonic()
@@ -75,7 +105,18 @@ class Launcher:
             time.sleep(max(0.0, 1.2 - (time.monotonic() - started)))
 
             webview.settings["ALLOW_DOWNLOADS"] = True
-            webview.create_window(APP_NAME, URL, width=1400, height=900)
+
+            main_window = webview.create_window(
+                APP_NAME,
+                URL,
+                width=1400,
+                height=900,
+                text_select=True,
+                zoomable=True,
+            )
+            if sys.platform == "win32":
+                main_window.events.loaded += lambda: self.configure_webview(main_window)
+            
             self.loading_window.destroy()
         
         except Exception as exc:  # noqa: BLE001
