@@ -280,6 +280,19 @@ class Database:
             cursor = conn.execute("DELETE FROM datasets")
             return cursor.rowcount
 
+    # ------------------------------------------------------------------- all
+
+    def clear_all_data(self) -> None:
+        """Delete all data from every table in the database."""
+
+        with self.connection() as conn:
+            conn.execute("DELETE FROM pathways")
+            conn.execute("DELETE FROM files")
+            conn.execute("DELETE FROM explanations")
+            conn.execute("DELETE FROM datasets")
+            conn.execute("DELETE FROM preferences")
+            conn.execute("DELETE FROM seeded_folders")
+
     # ------------------------------------------------------------------- files
 
     def save_file(

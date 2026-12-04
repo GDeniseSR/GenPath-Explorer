@@ -54,6 +54,7 @@ class Preferences(BaseModel):
     pin_first_column: bool = True
     hidden_columns: list[str] = []
     last_dataset_id: int | None = None
+    tour_seen: bool = False
 
 
 # Name of a filter preset. Used in the URL, so it cannot contain "/".

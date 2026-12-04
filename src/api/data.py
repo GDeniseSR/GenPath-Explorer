@@ -368,3 +368,12 @@ def download_template() -> Response:
             "Content-Disposition": 'attachment; filename="plantilla_gsea.csv"'
         },
     )
+
+
+@router.delete("/database")
+def clear_database(request: Request) -> MessageResponse:
+    """Delete all data from the database."""
+
+    database: Database = request.app.state.context.database
+    database.clear_all_data()
+    return {"message": "All database data deleted successfully."}
