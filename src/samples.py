@@ -14,7 +14,7 @@ from src.file_processing import (
 logger = logging.getLogger(__name__)
 
 SAMPLE_METADATA = {
-    "demo": ("Demo simulado (tabla completa)", "demo"),
+    "demo": ("Demo sintética", "demo"),
     "real": ("Datos reales", "real"),
 }
 

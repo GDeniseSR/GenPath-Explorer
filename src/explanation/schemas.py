@@ -13,7 +13,7 @@ class JudgeFinding(BaseModel):
         description="Sección donde ocurre ('summary', 'similarities', 'differences', 'common_genes'), o null si es general."
     )
     excerpt: str | None = Field(
-        description="Frase corta, literal y sin interrupciones del texto donde está el error y donde se marcará en la interfaz (no el párrafo entero). Null si es una omisión."
+        description="Frase corta, copiada caracter por caracter y sin interrupciones ni omisiones, del texto donde está el error y donde se marcará en la interfaz (no el párrafo entero). Null si es una omisión."
     )
     message: str = Field(description="El problema, en una frase en español.")
     check: Literal["groundedness", "consistency", "completeness"]

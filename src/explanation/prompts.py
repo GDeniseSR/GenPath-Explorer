@@ -107,6 +107,7 @@ Gravedad:
 - serious: activación, inhibición, causas o conclusiones no respaldadas; contradicciones.
 - minor: imprecisiones, repeticiones u omisiones secundarias.
 Indica la sección afectada: summary (Resumen), similarities (Similitudes), differences (Diferencias) o common_genes (Genes comunes).
+Indica el fragmento de texto en el que está el error. Debes copiarlo literalmente sin interrupciones ni omisiones, idéntico al texto carácter por carácter. Dejar como nulo si el error es una omisión.
 Si no hay problemas, devuelve una lista vacía."""
 
 
