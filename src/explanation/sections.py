@@ -94,12 +94,16 @@ def complete_sections(facts: Facts, written: dict[Section, str]) -> dict[Section
     }
 
 
+def limitations_text(facts: Facts) -> str:
+    return "\n".join(f"- {line}" for line in _limitations(facts))
+
+
 def render_text(facts: Facts, sections: dict[Section, str], include_limitations: bool = True) -> str:
     """The final markdown. The section titles are added here: the bodies never have them."""
 
     blocks = [f"## {SECTION_TITLES[section]}\n{body.strip()}" for section, body in sections.items()]
     if include_limitations:
-        blocks.append("\n".join(["## Limitaciones", *(f"- {line}" for line in _limitations(facts))]))
+        blocks.append(f"## Limitaciones\n{limitations_text(facts)}")
     return "\n\n".join(blocks)
 
 

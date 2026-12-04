@@ -17,6 +17,7 @@ from src.api.models.explanation_models import (
     ExplanationError,
     ExplanationFailure,
     ExplanationResponse,
+    ExplanationSectionOut,
     FallbackEvent,
     ModelChoice,
     ProgressEvent,
@@ -39,7 +40,12 @@ from src.explanation.generation import GenerationOutput, Writer
 from src.explanation.pathway_names import prettify_pathways
 from src.explanation.prompts import judge_messages
 from src.explanation.schemas import JudgeReport
-from src.explanation.sections import complete_sections, render_text
+from src.explanation.sections import (
+    SECTION_TITLES,
+    complete_sections,
+    limitations_text,
+    render_text,
+)
 from src.explanation.tags import KnownNames, TagReport, display_tags, normalize_tags
 from src.explanation.tracing import Span, current_span, errors_for_trace, span
 
@@ -331,19 +337,37 @@ def _finalize(state: ExplanationState) -> dict:
     # becomes <pw id="HALLMARK_X">X</pw>. The excerpts follow the text, so the interface can
     # still find them in it, and the messages (no tags) have their ids replaced. The facts keep the raw ids.
     pathway_ids = [pathway["pathway_id"] for pathway in state["facts"]["pathways"]]
+    known_pathways = frozenset(pathway_ids)
     errors = [
         error.model_copy(
             update={
                 "message": prettify_pathways(error.message, pathway_ids),
-                "excerpt": display_tags(error.excerpt, frozenset(pathway_ids)) if error.excerpt else None,
+                "excerpt": display_tags(error.excerpt, known_pathways) if error.excerpt else None,
             }
         )
         for error in best["errors"]
     ]
 
+    output_sections = [
+        ExplanationSectionOut(
+            id=section,
+            title=SECTION_TITLES[section],
+            text=display_tags(body.strip(), known_pathways),
+        )
+        for section, body in sections.items()
+    ]
+    output_sections.append(
+        ExplanationSectionOut(
+            id="limitations",
+            title="Limitaciones",
+            text=display_tags(limitations_text(state["facts"]), known_pathways),
+        )
+    )
+
     response = ExplanationResponse(
         data_version=state["data_version"],
-        text=display_tags(render_text(state["facts"], sections), frozenset(pathway_ids)),
+        text=display_tags(render_text(state["facts"], sections), known_pathways),
+        sections=output_sections,
         verification=Verification(
             verified=not has_blocking_errors(best["errors"]),
             judge_used=best["judge_used"],
@@ -354,7 +378,7 @@ def _finalize(state: ExplanationState) -> dict:
         time_limit=_time_limit_report(state, best),
         fallbacks=state.get("fallbacks", []),
     )
-
+    
     if not state["model_errors"]:
         return {"result": response}
 

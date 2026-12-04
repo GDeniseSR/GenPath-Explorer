@@ -112,9 +112,16 @@ class FallbackEvent(BaseModel):
     to_model: ModelChoice
 
 
+class ExplanationSectionOut(BaseModel):
+    id: Section | Literal["limitations"]
+    title: str
+    text: str
+
+
 class ExplanationResponse(BaseModel):
     data_version: int
     text: str
+    sections: list[ExplanationSectionOut]
     verification: Verification
     facts: dict[str, Any]  # What the model was allowed to use.
     time_limit: TimeLimitReport | None = None  # None when there was enough time.
