@@ -13,7 +13,7 @@ from src.explanation.sections import (
     describe_section,
     marker,
 )
-from src.explanation.tags import strip_tags
+from src.explanation.tags import KINDS, cell_type_tag, strip_tags
 
 BASE_WORDS = 40
 WORDS_PER_FACT = 10
@@ -33,10 +33,34 @@ Explicas en español los resultados de un análisis GSEA. Usa únicamente los da
 10. Evita repetir información redundante.
 """
 
+CELL_TYPE_EXAMPLE = "CD4 T"  # The cell type of the example in the rules.
+
+
+def generator_rules(facts: Facts) -> str:
+    """The rules of the generator, with a cell type of this analysis as the example and the list of them.
+
+    The cell types are the names that the models tag least. Listing them once, tagged, costs a few
+    tokens per call, instead of tagging every mention in the facts (config.TAGS_IN_DATA).
+    """
+
+    names = [cell_type["name"] for cell_type in facts["cell_types"]]
+    if not names:
+        return GENERATOR_RULES
+
+    # The tag is built like the code does, so the example follows the tags of tags.py.
+    rules = GENERATOR_RULES.replace(cell_type_tag(CELL_TYPE_EXAMPLE), cell_type_tag(names[0]))
+    if config.TAGS_IN_DATA.get("cell_type", False):  # The data already shows them.
+        return rules
+
+    listed = ", ".join(cell_type_tag(name) for name in names)
+    return f"{rules}\nTipos celulares de estos datos, escritos como debes escribirlos: {listed}.\n"
+
+
 # The last thing the model reads in every task: small models forget the first rules.
 NAMES_REMINDER = (
-    "Recuerda: escribe las rutas, genes y tipos celulares idénticos a los datos, "
-    "cada uno entre sus etiquetas (<pw>, <g>, <c>), con apertura y cierre."
+    "Recuerda: escribe las rutas, genes y tipos celulares idénticos a los datos, y "
+    "cada uno entre sus etiquetas (<pw>, <g>, <c>), con apertura y cierre. "
+    "Fíjate especialmente en siempre etiquetar los tipos celulares."
 )
 
 # For the answers with several sections: each starts with its marker, alone in a line.
@@ -91,7 +115,7 @@ def section_messages(facts: Facts, section: Section) -> list[BaseMessage]:
     words = BASE_WORDS + WORDS_PER_FACT * len(lines)
 
     return [
-        SystemMessage(GENERATOR_RULES),
+        SystemMessage(generator_rules(facts)),
         HumanMessage(
             f"{SECTION_TASKS[section]}\nExtensión aproximada: {words} palabras.\n\n"
             f"Datos:\n{_join(lines)}\n\n{NAMES_REMINDER}"
@@ -107,7 +131,7 @@ def summary_messages(facts: Facts, written: dict[Section, str]) -> list[BaseMess
     )
 
     return [
-        SystemMessage(GENERATOR_RULES),
+        SystemMessage(generator_rules(facts)),
         HumanMessage(
             f"{SECTION_TASKS["summary"]}\n\n"
             f"Datos generales:\n{_join(describe_section(facts, 'summary'))}\n\n"
@@ -129,7 +153,7 @@ def full_messages(facts: Facts) -> list[BaseMessage]:
     ])
 
     return [
-        SystemMessage(GENERATOR_RULES),
+        SystemMessage(generator_rules(facts)),
         HumanMessage(
             "Genera las cuatro secciones de la explicación.\n\n"
             f"Instrucciones por sección:\n{tasks}\n\n"
@@ -186,7 +210,7 @@ def correction_messages(
     names = ", ".join(sections_to_fix)
 
     return [
-        SystemMessage(GENERATOR_RULES),
+        SystemMessage(generator_rules(facts)),
         HumanMessage(
             "Una revisión encontró errores en la explicación. Corrígelos usando únicamente los datos.\n"
             f"- Secciones con errores críticos o graves, que debes reescribir: {names}.\n"
@@ -237,5 +261,10 @@ def judge_messages(facts: Facts, text: str) -> list[BaseMessage]:
 
 
 def _join(lines: list[str]) -> str:
-    text = "\n".join(lines)
-    return text if config.TAGS_IN_DATA else strip_tags(text)
+    """The facts as the prompts show them: with the tags of the kinds that config.TAGS_IN_DATA turns on.
+
+    Only the facts. The text that the models wrote always keeps its tags.
+    """
+
+    untagged = [kind for kind in KINDS if not config.TAGS_IN_DATA.get(kind, False)]
+    return strip_tags("\n".join(lines), untagged)

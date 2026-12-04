@@ -19,6 +19,7 @@ from src.explanation.tags import (
     TagKind,
     find_tags,
     locate_excerpt,
+    tag,
 )
 from src.explanation.tracing import errors_for_trace, span
 
@@ -137,14 +138,18 @@ def _find_excerpt(
 
 
 def _check_item(item: str, known: KnownContent, section: Section) -> list[ExplanationError]:
-    """Tagged names that are not in the facts, and numbers that are not in the facts."""
+    """Tagged names that are not in the facts, and numbers that are not in the facts.
+
+    The excerpt of each error is only the tag or the number (with the word before it), not the line.
+    """
 
     errors = []
 
     for kind, name in dict.fromkeys(find_tags(item)):
         if name not in known.names.of(kind):
             message = UNKNOWN_MESSAGES[kind].format(name=name)
-            errors.append(_error("critical", UNKNOWN_CHECKS[kind], message, item, section))
+            # The tag is written like this in the text: normalize_tags leaves it so.
+            errors.append(_error("critical", UNKNOWN_CHECKS[kind], message, tag(kind, name), section))
 
     # The names (digits included: IL6, CD4) are gone before the numbers are looked for.
     # Strip list markers (e.g. "1. ") so numbered bullets aren't flagged as unknown numbers.
@@ -155,9 +160,26 @@ def _check_item(item: str, known: KnownContent, section: Section) -> list[Explan
 
     for number in sorted(set(NUMBER_PATTERN.findall(cleaned))):
         if float(number.replace(",", ".")) not in known.numbers:
-            errors.append(_error("critical", "unknown_number", f"La cifra {number} no está en los datos.", item, section))
+            message = f"La cifra {number} no está en los datos."
+            errors.append(_error("critical", "unknown_number", message, _number_excerpt(item, number), section))
 
     return errors
+
+
+def _number_excerpt(item: str, number: str) -> str | None:
+    """The number as it is in the line, with the word right before it ("NES 3,3"). None if it is not found.
+
+    The names in tags are blanked out first, so the digits of IL6 or CD4 are never taken for the number.
+    """
+
+    blanked = TAG_TOKEN_PATTERN.sub(lambda m: " " * len(m.group()), TAG_PATTERN.sub(lambda m: " " * len(m.group()), item))
+    sign = r"[-\u2212]" if number.startswith("-") else ""
+    match = re.search(rf"(?<![\w.,]){sign}{re.escape(number.lstrip('-'))}(?!\w)", blanked)
+    if match is None:
+        return None
+
+    word = re.search(r"[^\W_]+\s+$", blanked[:match.start()])
+    return item[word.start() if word else match.start():match.end()]
 
 
 def _check_omissions(facts: Facts, sections: dict[Section, str]) -> list[ExplanationError]:

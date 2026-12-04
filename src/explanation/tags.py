@@ -15,6 +15,7 @@ Each of these is counted in a TagReport, which is the eval of the model that goe
 
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Literal
@@ -66,10 +67,22 @@ def cell_type_tag(name: str) -> str:
     return tag("cell_type", name)
 
 
-def strip_tags(text: str) -> str:
-    """The text without tags, for whoever must not see them (the judge)."""
+@cache
+def _token_pattern(kinds: tuple[TagKind, ...]) -> re.Pattern[str]:
+    names = "|".join(TAG_NAMES[kind] for kind in kinds)
+    return re.compile(rf"</?(?:{names})\b[^<>\n]*>")
 
-    return TAG_TOKEN_PATTERN.sub("", text)
+def strip_tags(text: str, kinds: Iterable[TagKind] | None = None) -> str:
+    """The text without tags, for whoever must not see them (the judge).
+
+    Only the tags of the given kinds are removed, or all of them if there are no kinds.
+    """
+
+    if kinds is None:
+        return TAG_TOKEN_PATTERN.sub("", text)
+
+    kinds = tuple(kind for kind in KINDS if kind in set(kinds))
+    return _token_pattern(kinds).sub("", text) if kinds else text
 
 
 def find_tags(text: str) -> list[tuple[TagKind, str]]:
@@ -106,6 +119,9 @@ def _key(kind: TagKind, name: str) -> str:
     text = " ".join(name.split())
     if kind == "pathway":
         return DATABASE_PREFIX_PATTERN.sub("", text.replace(" ", "_").upper())
+    if kind == "cell_type":
+        # Singular or plural (Macrophage / Macrophages). Nothing fuzzier and only on cell types
+        return text.casefold().removesuffix("s")
     return text.casefold()
 
 

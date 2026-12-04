@@ -75,8 +75,8 @@ MAX_PARALLEL_CALLS = 3
 FALLBACK_ERROR_KINDS = ("rate_limit", "unavailable", "invalid_output", "too_large")
 
 # Whether the data in the prompts (the facts)
-# has the <pw>/<g>/<c> tags. The models are always told to write them.
-TAGS_IN_DATA = False
+# has the pathway, gene and cell_type tags. The models are always told to write them.
+TAGS_IN_DATA: dict[str, bool] = {"pathway": False, "gene": False, "cell_type": False}
 
 # Whether to record the explanation steps as MLflow traces when mlflow is installed.
 TRACING_ENABLED = True
