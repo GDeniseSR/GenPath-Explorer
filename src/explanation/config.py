@@ -47,6 +47,9 @@ MAX_TRANSIENT_RETRIES = 2
 # Upper bound (in seconds) for exponential backoff waits between transient-error retries.
 MAX_BACKOFF_SECONDS = 8.0
 
+# Upper bound (in seconds) for ANY retry waits.
+MAX_RETRY_WAIT_SECONDS = 10.0
+
 # Default output token cap (including reasoning tokens) when no task-specific limit is passed.
 # Doubled once when retrying an "invalid_output" (e.g. truncated) response.
 MAX_OUTPUT_TOKENS = 2500
@@ -69,7 +72,7 @@ JUDGE_OUTPUT_TOKENS = 4000
 MAX_PARALLEL_CALLS = 3
 
 # Provider error kinds that trigger falling back to an alternative model/provider.
-FALLBACK_ERROR_KINDS = ("rate_limit", "unavailable", "invalid_output")
+FALLBACK_ERROR_KINDS = ("rate_limit", "unavailable", "invalid_output", "too_large")
 
 # Whether to record the explanation steps as MLflow traces when mlflow is installed.
 TRACING_ENABLED = True

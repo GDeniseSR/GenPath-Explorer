@@ -56,6 +56,7 @@ ERROR_MESSAGES: dict[ModelErrorKind, str] = {
     "invalid_output": "El modelo no ha respondido con el formato esperado.",
     "auth": "El proveedor ha rechazado la clave de API.",
     "bad_request": "El proveedor ha rechazado la petición. Comprueba el modelo elegido.",
+    "too_large": "La petición supera el límite de tamaño del modelo.",
 }
 
 RETRY_DELAY_TEXT_PATTERN = re.compile(
@@ -324,7 +325,11 @@ def _ask_model_with_retries(
             else:
                 wait_seconds = _backoff_delay(transient_retries)
 
-        if deadline - time.monotonic() - wait_seconds < config.MIN_CALL_SECONDS:
+        if (
+            wait_seconds > config.MAX_RETRY_WAIT_SECONDS
+            or
+            deadline - time.monotonic() - wait_seconds < config.MIN_CALL_SECONDS
+        ):
             trace.event("gave_up", kind=kind, reason="no time left for another attempt")
             raise ModelCallError(kind, choice)
 
@@ -370,7 +375,11 @@ def classify_error(error: Exception) -> ModelErrorKind | Literal["timeout"] | No
     match error:
         case groq.APITimeoutError() | httpx2.TimeoutException() | ModelTimeoutError():
             return "timeout"
-        case groq.RateLimitError() | groq.APIStatusError(status_code=413) | ModelRateLimitError():
+        case groq.APIStatusError(status_code=413):
+            return "too_large"
+        case (groq.RateLimitError() | ModelRateLimitError()) if _is_too_large_error(error):
+            return "too_large"
+        case groq.RateLimitError() | ModelRateLimitError():
             return "rate_limit"
         case groq.BadRequestError() if "json_validate_failed" in str(error):
             return "invalid_output"
@@ -395,6 +404,11 @@ def classify_error(error: Exception) -> ModelErrorKind | Literal["timeout"] | No
             return "bad_request"
         case _:
             return None
+
+
+def _is_too_large_error(error: Exception) -> bool:
+    text = str(error).lower()
+    return "request too large" in text or "reduce your message size" in text
 
 
 def _is_truncated(reply: BaseMessage) -> bool:

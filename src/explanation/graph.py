@@ -42,7 +42,7 @@ from src.explanation.sections import complete_sections, render_text
 from src.explanation.tracing import Span, current_span, errors_for_trace, span
 
 # Problems of the judge that the user must know about. The others only turn the judge off.
-REPORTED_JUDGE_ERRORS = ("rate_limit", "auth", "bad_request")
+REPORTED_JUDGE_ERRORS = ("rate_limit", "auth", "bad_request", "too_large")
 
 
 class ExplanationState(GenerationOutput):
@@ -159,6 +159,9 @@ def _judge(state: ExplanationState, runtime: NodeRuntime, trace: Span) -> dict:
                 or dependencies.deadline - time.monotonic() < config.MIN_CALL_SECONDS
             ):
                 break
+
+            if last_error.kind == "too_large" and current_choice.provider == fallback_choice.provider == "groq":
+                continue
 
             event = FallbackEvent(
                 step="judging",

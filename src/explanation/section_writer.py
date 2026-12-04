@@ -250,6 +250,9 @@ def _run_fallback(
             break
 
         err = last_result["model_errors"][0]
+        if err.kind == "too_large" and fallback_choice.provider == err.provider == "groq":
+            continue
+
         event = FallbackEvent(
             step="generating",
             section=current_failed_section,

@@ -111,6 +111,10 @@ def _correct(state, runtime: NodeRuntime, best: Attempt, number: int) -> dict:
             or dependencies.deadline - time.monotonic() < config.MIN_CALL_SECONDS
         ):
             break
+
+        if errors[0].kind == "too_large" and fallback_choice.provider == errors[0].provider == "groq":
+            continue
+
         event = FallbackEvent(
             step="correcting",
             section=None,

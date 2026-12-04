@@ -76,7 +76,7 @@ ErrorCheck = Literal[
     "completeness",
 ]
 
-ModelErrorKind = Literal["rate_limit", "unavailable", "invalid_output", "auth", "bad_request"]
+ModelErrorKind = Literal["rate_limit", "unavailable", "invalid_output", "auth", "bad_request", "too_large"]
 
 
 class ExplanationError(BaseModel):
