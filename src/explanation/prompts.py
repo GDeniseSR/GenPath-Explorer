@@ -3,6 +3,7 @@
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from src.api.models.explanation_models import ExplanationError
+from src.explanation.facts import Facts
 from src.explanation.sections import (
     MARKED_SECTIONS,
     SECTION_TITLES,
@@ -11,7 +12,6 @@ from src.explanation.sections import (
     describe_section,
     marker,
 )
-from src.explanation.facts import Facts
 
 BASE_WORDS = 40
 WORDS_PER_FACT = 10
@@ -150,22 +150,23 @@ def correction_messages(
         to_fix |= {error.section for error in errors if error.check == "omission" and error.section}
     sections_to_fix = [s for s in SECTION_TITLES if s in to_fix or not to_fix]
 
-    # Only what the correction needs: the limits of some providers count the input tokens.
-    # The summary is always shown, because it is the one the model decides on.
-    shown = list(SECTION_TITLES.keys())
-    # In the same format as the answer. The bodies have no titles: the system adds them.
+    # Full generated text so the model has context (especially to decide on summary),
+    # but only the raw data and errors for the sections it actually needs to rewrite.
+    data_sections = {*sections_to_fix, "summary"}  # summary data is only 3 short lines
+
     explanation = "\n\n".join(
         f"{marker(section)}\n{written[section]}"
         for section in MARKED_SECTIONS
-        if section in shown and written.get(section)
+        if written.get(section)
     )
     data = "\n\n".join(
         f"### {title}\n{_join(lines) if lines else 'Sin datos.'}"
         for section, title in DATA_TITLES.items()
-        if section in shown
+        if section in data_sections
         for lines in [describe_section(facts, section)]
     )
-    own_errors = [e for e in errors if e.section is None or e.section in shown]
+    own_errors = [e for e in errors if e.section is None or e.section in sections_to_fix]
+    
     error_lines = "\n".join(
         _describe_error(error)
         for error in sorted(own_errors, key=lambda error: SEVERITY_ORDER[error.severity])
@@ -180,7 +181,6 @@ def correction_messages(
             "- Escribe SIEMPRE los cuatro marcadores. "
             "Para toda sección que no reescribas, escribe su marcador sin contenido debajo; "
             "nunca omitas un marcador.\n"
-            "- Las secciones que no se muestran no se reescriben: deja su marcador vacío.\n"
             "- Excepción: si el resumen (summary) ya no coincide con las secciones corregidas, "
             "reescríbelo; si sigue siendo correcto, deja vacío el marcador de summary. Evita "
             "modificarlo de forma innecesaria.\n"
