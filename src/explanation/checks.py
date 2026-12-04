@@ -12,16 +12,31 @@ from src.api.models.explanation_models import (
 from src.explanation.facts import Facts
 from src.explanation.schemas import JudgeReport
 from src.explanation.sections import Section, pattern_counts
+from src.explanation.tags import (
+    TAG_PATTERN,
+    TAG_TOKEN_PATTERN,
+    KnownNames,
+    TagKind,
+    find_tags,
+    locate_excerpt,
+)
 from src.explanation.tracing import errors_for_trace, span
 
-PATHWAY_PATTERN = re.compile(r"\b[A-Z0-9]+(?:_[A-Z0-9]+)+\b")
-GENE_PATTERN = re.compile(r"(?<![\w-])[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)*(?![\w-])")
 NUMBER_PATTERN = re.compile(r"(?<![\w.,])-?\d+(?:[.,]\d+)?(?:e-?\d+)?(?!\w)")
 LIST_PREFIX_PATTERN = re.compile(r"^\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+)")
-MARKDOWN_FORMAT_PATTERN = re.compile(r"\*\*|__|`|(?<!\w)\*(?!\w)")
 
-# Uppercase words that are not genes.
-NOT_GENES = {"GSEA", "NES", "FDR", "ADN", "ARN", "KEGG", "GO"}
+# What a tag with a name that is not in the facts is.
+UNKNOWN_CHECKS: dict[TagKind, ErrorCheck] = {
+    "pathway": "unknown_pathway",
+    "gene": "unknown_gene",
+    "cell_type": "unknown_cell_type",
+}
+UNKNOWN_MESSAGES: dict[TagKind, str] = {
+    "pathway": "La ruta {name} no está en los datos.",
+    "gene": "El gen {name} no está en los datos.",
+    "cell_type": "El tipo celular {name} no está en los datos.",
+}
+OMISSION_NAMES: dict[TagKind, str] = {"pathway": "la ruta", "gene": "el gen", "cell_type": "el tipo celular"}
 
 MIN_COVERAGE = 0.9
 TOP_GENES = 5  # Leaving out one of these is serious.
@@ -31,17 +46,12 @@ TOP_GENES = 5  # Leaving out one of these is serious.
 class KnownContent:
     """The names and numbers the text may use."""
 
-    pathways: set[str]
-    labels: set[str]  # Cell types and collection.
-    genes: set[str]
+    names: KnownNames
+    collection: str
     numbers: set[float]
 
     @classmethod
     def from_facts(cls, facts: Facts) -> "KnownContent":
-        genes = {gene["gene"] for gene in facts["recurring_genes"]}
-        for pathway in facts["pathways"]:
-            genes.update(pathway["common_genes"] or [])
-
         counts = [
             len(facts["pathways"]),
             len(facts["cell_types"]),
@@ -50,9 +60,8 @@ class KnownContent:
         ]
 
         return cls(
-            pathways={pathway["pathway_id"] for pathway in facts["pathways"]},
-            labels={facts["collection"], *(c["name"] for c in facts["cell_types"])},
-            genes=genes,
+            names=KnownNames.from_facts(facts),
+            collection=facts["collection"],
             numbers=_collect_numbers(facts) | {float(count) for count in [0, *counts]},
         )
 
@@ -62,8 +71,9 @@ def check_explanation(facts: Facts, sections: dict[Section, str]) -> list[Explan
     with span(
         "invented content",
         inputs={
-            "known_pathways": len(known.pathways),
-            "known_genes": len(known.genes),
+            "known_pathways": len(known.names.pathways),
+            "known_genes": len(known.names.genes),
+            "known_cell_types": len(known.names.cell_types),
             "known_numbers": len(known.numbers),
             "lines_checked": sum(1 for text in sections.values() for line in text.splitlines() if line.strip()),
         },
@@ -78,7 +88,7 @@ def check_explanation(facts: Facts, sections: dict[Section, str]) -> list[Explan
         trace.outputs(errors_for_trace(invented))
 
     with span("omissions") as trace:
-        omissions = _check_omissions(facts, "\n".join(sections.values()))
+        omissions = _check_omissions(facts, sections)
         trace.outputs(errors_for_trace(omissions))
 
     return invented + omissions
@@ -92,7 +102,6 @@ def errors_from_judge(report: JudgeReport, sections: dict[Section, str]) -> list
     section that the judge gave: it may be a real problem that was badly quoted. Omissions
     are always minor, because the code check decides which omissions matter.
     """
-    normalized = {sec: _normalize_for_match(body) for sec, body in sections.items()}
     errors = []
 
     for finding in report.findings:
@@ -100,64 +109,65 @@ def errors_from_judge(report: JudgeReport, sections: dict[Section, str]) -> list
             errors.append(_error("minor", finding.check, finding.message, None, finding.section))
             continue
 
-        section = (
-            _find_excerpt_section(finding.excerpt, finding.section, normalized)
-            if finding.excerpt
-            else None
+        found = (
+            _find_excerpt(finding.excerpt, finding.section, sections) if finding.excerpt else None
         )
-        if section is not None:
-            errors.append(_error(finding.severity, finding.check, finding.message, finding.excerpt, section))
+        if found is not None:
+            section, excerpt = found
+            errors.append(_error(finding.severity, finding.check, finding.message, excerpt, section))
         else:
             errors.append(_error(finding.severity, finding.check, finding.message, None, finding.section))
 
     return errors
 
 
-def _find_excerpt_section(
-    excerpt: str, hint: Section | None, normalized_sections: dict[Section, str]
-) -> Section | None:
-    needle = _normalize_for_match(excerpt)
-    order = ([hint] if hint in normalized_sections else []) + [
-        s for s in normalized_sections if s != hint
-    ]
-    return next((s for s in order if needle in normalized_sections[s]), None)
+def _find_excerpt(
+    excerpt: str, hint: Section | None, sections: dict[Section, str]
+) -> tuple[Section, str] | None:
+    """The section that has the excerpt and the excerpt as it is in its text (tags included).
+
+    The judge reads the text without tags, so its quote has none.
+    """
+
+    order = ([hint] if hint in sections else []) + [s for s in sections if s != hint]
+    for section in order:
+        if (located := locate_excerpt(sections[section], excerpt)) is not None:
+            return section, located
+    return None
 
 
 def _check_item(item: str, known: KnownContent, section: Section) -> list[ExplanationError]:
-    """Invented pathways, genes and numbers. Known ones are removed before each next search."""
+    """Tagged names that are not in the facts, and numbers that are not in the facts."""
 
     errors = []
 
-    def report(check: ErrorCheck, message: str):
-        errors.append(_error("critical", check, message, item, section))
+    for kind, name in dict.fromkeys(find_tags(item)):
+        if name not in known.names.of(kind):
+            message = UNKNOWN_MESSAGES[kind].format(name=name)
+            errors.append(_error("critical", UNKNOWN_CHECKS[kind], message, item, section))
 
+    # The names (digits included: IL6, CD4) are gone before the numbers are looked for.
     # Strip list markers (e.g. "1. ") so numbered bullets aren't flagged as unknown numbers.
     cleaned = LIST_PREFIX_PATTERN.sub("", item).replace("\u2212", "-")
-    remaining = _remove_names(cleaned, known.pathways | known.labels)
+    cleaned = TAG_TOKEN_PATTERN.sub(" ", TAG_PATTERN.sub(" ", cleaned))
+    if known.collection:
+        cleaned = re.sub(rf"(?<![\w-]){re.escape(known.collection)}(?![\w-])", " ", cleaned)
 
-    for name in sorted(set(PATHWAY_PATTERN.findall(remaining))):
-        report("unknown_pathway", f"La ruta {name} no está en los datos.")
-
-    remaining = _remove_names(PATHWAY_PATTERN.sub(" ", remaining), known.genes)
-
-    for name in sorted(set(GENE_PATTERN.findall(remaining)) - NOT_GENES):
-        report("unknown_gene", f"El gen {name} no está en los datos.")
-
-    remaining = GENE_PATTERN.sub(" ", remaining)
-
-    for number in sorted(set(NUMBER_PATTERN.findall(remaining))):
+    for number in sorted(set(NUMBER_PATTERN.findall(cleaned))):
         if float(number.replace(",", ".")) not in known.numbers:
-            report("unknown_number", f"La cifra {number} no está en los datos.")
+            errors.append(_error("critical", "unknown_number", f"La cifra {number} no está en los datos.", item, section))
 
     return errors
 
 
-def _check_omissions(facts: Facts, text: str) -> list[ExplanationError]:
+def _check_omissions(facts: Facts, sections: dict[Section, str]) -> list[ExplanationError]:
     """Every listed pathway and recurring gene is relevant."""
 
-    required: list[tuple[str, str, ErrorSeverity, Section]] = [
+    mentioned = {mark for text in sections.values() for mark in find_tags(text)}
+
+    required: list[tuple[TagKind, str, ErrorSeverity, Section]] = [
         (
-            "la ruta",
+            "pathway",
             p["pathway_id"],
             "minor" if p["pattern"] == "specific" else "serious",
             "similarities" if p["pattern"] == "same" else "differences",
@@ -165,7 +175,7 @@ def _check_omissions(facts: Facts, text: str) -> list[ExplanationError]:
         for p in facts["pathways"]
     ] + [
         (
-            "el gen",
+            "gene",
             gene["gene"],
             "serious" if position < TOP_GENES else "minor",
             "common_genes",
@@ -173,10 +183,10 @@ def _check_omissions(facts: Facts, text: str) -> list[ExplanationError]:
         for position, gene in enumerate(facts["recurring_genes"])
     ]
 
-    missing = [entry for entry in required if not _contains_name(text, entry[1])]
+    missing = [entry for entry in required if (entry[0], entry[1]) not in mentioned]
 
     errors = [
-        _error(severity, "omission", f"No se menciona {kind} {name}.", None, section)
+        _error(severity, "omission", f"No se menciona {OMISSION_NAMES[kind]} {name}.", None, section)
         for kind, name, severity, section in missing
     ]
 
@@ -200,22 +210,6 @@ def _error(
     )
 
 
-def _name_pattern(name: str) -> str:
-    return rf"(?<![\w-]){re.escape(name)}(?![\w-])"
-
-
-def _contains_name(text: str, name: str) -> bool:
-    return re.search(_name_pattern(name), text) is not None
-
-
-def _remove_names(text: str, names: set[str]) -> str:
-    # Longest first, so a name that contains another one is removed whole.
-    for name in sorted(names, key=len, reverse=True):
-        text = re.sub(_name_pattern(name), " ", text)
-
-    return text
-
-
 def _collect_numbers(value: Any) -> set[float]:
     match value:
         case bool():
@@ -228,7 +222,3 @@ def _collect_numbers(value: Any) -> set[float]:
             return set().union(*(_collect_numbers(item) for item in value))
         case _:
             return set()
-
-
-def _normalize_for_match(text: str) -> str:
-    return " ".join(MARKDOWN_FORMAT_PATTERN.sub("", text).split())

@@ -39,6 +39,7 @@ from src.explanation.pathway_names import prettify_pathways
 from src.explanation.prompts import judge_messages
 from src.explanation.schemas import JudgeReport
 from src.explanation.sections import complete_sections, render_text
+from src.explanation.tags import KnownNames, TagReport, display_tags, normalize_tags
 from src.explanation.tracing import Span, current_span, errors_for_trace, span
 
 # Problems of the judge that the user must know about. The others only turn the judge off.
@@ -74,10 +75,20 @@ def check(state: ExplanationState, runtime: NodeRuntime) -> dict:
         f"check ({_version(state)})",
         inputs={"section_lengths": {name: len(text) for name, text in state["sections"].items()}},
     ) as trace:
-        sections = complete_sections(state["facts"], state["sections"])
+        # What the model wrote is made reliable first: tags repaired or added, stray tags out.
+        # The report of what had to be fixed is the eval of the model: how well it follows the tags.
+        # The sections that code fills in (complete_sections) have right tags, so they are not counted.
+        report = TagReport()
+        known = KnownNames.from_facts(state["facts"])
+        written = {
+            name: normalize_tags(known, text, report) for name, text in state["sections"].items()
+        }
+        trace.attributes(tags=report.summary())
+
+        sections = complete_sections(state["facts"], written)
         errors = check_explanation(state["facts"], sections)
-        trace.outputs(errors_for_trace(errors))
-        return {"code_errors": errors}
+        trace.outputs({**errors_for_trace(errors), "tags": report.summary()})
+        return {"code_errors": errors, "sections": written}
 
 
 def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
@@ -313,16 +324,15 @@ def _finalize(state: ExplanationState) -> dict:
     sections = complete_sections(state["facts"], best["sections"])
 
     # The only place where the ids become readable names: the checks, the judge and the
-    # corrections have already seen the raw ids. The messages and excerpts follow the text,
-    # so the interface can still find the excerpts in it. The facts keep the raw ids.
+    # corrections have already seen the raw ids. The tags stay for the interface: a pathway
+    # becomes <pw id="HALLMARK_X">X</pw>. The excerpts follow the text, so the interface can
+    # still find them in it, and the messages (no tags) have their ids replaced. The facts keep the raw ids.
     pathway_ids = [pathway["pathway_id"] for pathway in state["facts"]["pathways"]]
     errors = [
         error.model_copy(
             update={
                 "message": prettify_pathways(error.message, pathway_ids),
-                "excerpt": (
-                    prettify_pathways(error.excerpt, pathway_ids) if error.excerpt else None
-                ),
+                "excerpt": display_tags(error.excerpt, frozenset(pathway_ids)) if error.excerpt else None,
             }
         )
         for error in best["errors"]
@@ -330,7 +340,7 @@ def _finalize(state: ExplanationState) -> dict:
 
     response = ExplanationResponse(
         data_version=state["data_version"],
-        text=prettify_pathways(render_text(state["facts"], sections), pathway_ids),
+        text=display_tags(render_text(state["facts"], sections), frozenset(pathway_ids)),
         verification=Verification(
             verified=not has_blocking_errors(best["errors"]),
             judge_used=best["judge_used"],

@@ -65,10 +65,11 @@ class ExplanationSettings(BaseModel):
 
 ErrorSeverity = Literal["critical", "serious", "minor"]
 
-# Who found the error. The first four are deterministic, the last three come from the judge.
+# Who found the error. The first five are deterministic, the last three come from the judge.
 ErrorCheck = Literal[
     "unknown_gene",
     "unknown_pathway",
+    "unknown_cell_type",
     "unknown_number",
     "omission",
     "groundedness",

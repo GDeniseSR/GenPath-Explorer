@@ -7,7 +7,8 @@ see the raw ids (HALLMARK_IL6_JAK_STAT3_SIGNALING), which are the names in the f
 import re
 from collections.abc import Iterable
 
-DATABASE_PREFIX_PATTERN = re.compile(r"^(?:HALLMARK|KEGG|REACTOME|GOBP|GOCC|GOMF|WP|BIOCARTA|PID)_")
+DATABASE_PREFIXES = "HALLMARK|KEGG|REACTOME|GOBP|GOCC|GOMF|WP|BIOCARTA|PID"
+DATABASE_PREFIX_PATTERN = re.compile(rf"^(?:{DATABASE_PREFIXES})_")
 
 # Keep in sync with TOK in the frontend.
 TOKENS = {

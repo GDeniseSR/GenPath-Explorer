@@ -5,7 +5,7 @@ MAX_CORRECTIONS = 2
 
 # Saved explanations (see database.py). Raise the version to ignore the saved ones, for
 # example after changing the prompts. Only the latest ones of each dataset are kept.
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 MAX_CACHED_EXPLANATIONS_PER_DATASET = 20
 
 # Maximum number of pathways included in the facts sent to the models (None = no cap).
@@ -58,7 +58,7 @@ MAX_OUTPUT_TOKENS = 2500
 SECTION_OUTPUT_TOKENS: dict[str, int] = {
     "summary": 800,
     "similarities": 1200,
-    "differences": 1800,
+    "differences": 1600,
     "common_genes": 1200,
 }
 

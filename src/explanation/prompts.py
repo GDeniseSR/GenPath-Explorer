@@ -12,6 +12,7 @@ from src.explanation.sections import (
     describe_section,
     marker,
 )
+from src.explanation.tags import strip_tags
 
 BASE_WORDS = 40
 WORDS_PER_FACT = 10
@@ -19,16 +20,23 @@ WORDS_PER_FACT = 10
 GENERATOR_RULES = """\
 Explicas en español los resultados de un análisis GSEA. Usa únicamente los datos recibidos.
 
-1. Escribe los nombres de rutas, genes y tipos celulares exactamente como aparecen. No elimines ningun prefijo o caracter. Por ejemplo, mantener: HALLMARK_IL6_JAK_STAT3_SIGNALING.
-2. Expresa la dirección solo con "enriquecida" o "suprimida".
-3. Copia las cifras tal como aparecen, con coma decimal. No calcules cifras nuevas.
-4. No atribuyas causas, activación, inhibición ni conclusiones biológicas.
-5. Utiliza formato markdown.
-6. No escribas los títulos de las secciones ("Resumen", "Similitudes", "Diferencias", "Genes comunes"): los añade el sistema. Escribe los marcadores sólo si se piden explícitamente. Empieza directamente con el contenido.
-7. Escribe párrafos breves. Si usas subtítulos, empiézalos en H3 (###) o más pequeños; nunca uses títulos H1 ni H2. Utiliza listas con guiones en lugar de listas numeradas.
-8. Agrupa las rutas por sentido, amplitud (número de tipos celulares) y tipo celular en lugar de enumerarlas una a una con su NES y p-valor repetidos; incluye cifras de NES solo cuando aporten contexto.
-9. Evita repetir información redundante.
+1. Escribe los nombres de rutas, genes y tipos celulares IDÉNTICOS a los datos, carácter por carácter, incluso en el resumen. No elimines ningún prefijo ni carácter, no los traduzcas, no los abrevies, no cambies mayúsculas o minúsculas y no inventes nombres. Por ejemplo: HALLMARK_IL6_JAK_STAT3_SIGNALING -> <pw>HALLMARK_IL6_JAK_STAT3_SIGNALING</pw>.
+2. Cada ruta, gen y tipo celular va entre sus etiquetas, igual que en los datos: <pw>HALLMARK_IL6_JAK_STAT3_SIGNALING</pw>, <g>STAT3</g>, <c>CD4 T</c>. Copia siempre la etiqueta de apertura y la de cierre. Dentro de las etiquetas solo va el nombre, nunca texto adicional ni formato. No uses otras etiquetas.
+3. Expresa la dirección solo con "enriquecida" o "suprimida".
+4. Copia las cifras tal como aparecen, con coma decimal. No calcules cifras nuevas.
+5. No atribuyas causas, activación, inhibición ni conclusiones biológicas.
+6. Utiliza formato markdown.
+7. No escribas los títulos de las secciones ("Resumen", "Similitudes", "Diferencias", "Genes comunes"): los añade el sistema. Escribe los marcadores de sección sólo si se piden explícitamente. Empieza directamente con el contenido.
+8. Escribe párrafos breves y conectados. Utiliza subtítulos a partir de H3 (###) o más pequeños; nunca uses títulos H1 ni H2. Utiliza listas con guiones en lugar de listas numeradas cuando sea necesario. Preferir texto bien estructurado a una lista larga.
+9. Agrupa las rutas por sentido, amplitud (número de tipos celulares) y tipo celular en lugar de enumerarlas una a una con su NES y p-valor repetidos; incluye cifras de NES solo cuando aporten contexto.
+10. Evita repetir información redundante.
 """
+
+# The last thing the model reads in every task: small models forget the first rules.
+NAMES_REMINDER = (
+    "Recuerda: copia las rutas, genes y tipos celulares idénticos a los datos, "
+    "cada uno entre sus etiquetas (<pw>, <g>, <c>), con apertura y cierre."
+)
 
 # For the answers with several sections: each starts with its marker, alone in a line.
 MARKER_FORMAT = (
@@ -56,6 +64,10 @@ SECTION_TASKS: dict[Section, str] = {
         "listas de los datos: cita como máximo dos rutas por gen recurrente y tres genes por ruta. "
         "Un gen solo pertenece a las rutas y tipos celulares con los que aparece en los datos."
     ),
+    "summary": (
+        "Escribe el contenido de la sección \"Resumen\" (sin título): 80 a 120 palabras con lo más destacado, coherente con las demás secciones. "
+        "No enumeres todas las rutas. Añadir las etiquetas para los genes, rutas y células, y mantener sus nombres en su formato e idioma original, sin parafrasear."
+    )
 }
 
 JUDGE_RULES = """\
@@ -63,10 +75,10 @@ Revisas una explicación de resultados GSEA comparándola con los datos. Solo lo
 Las cifras exactas de NES y p-valores ya se validan por código, no marques como errores de groundness o consistency valores numéricos de NES o significancia.
 Busca:
 - groundedness: afirmaciones que los datos no respaldan.
-- consistency: afirmaciones que se contradicen entre sí o con los datos.
+- consistency: afirmaciones que se contradicen entre sí, o al resto del texto.
 - completeness: datos relevantes que faltan.
 Gravedad:
-- critical: invenciones, dirección del enriquecimiento invertida, genes asociados a otra ruta.
+- critical: invenciones de datos, rutas, células o genes; dirección del enriquecimiento invertida; genes asociados a otra ruta.
 - serious: activación, inhibición, causas o conclusiones no respaldadas; contradicciones.
 - minor: imprecisiones, repeticiones u omisiones secundarias.
 Indica la sección afectada: summary (Resumen), similarities (Similitudes), differences (Diferencias) o common_genes (Genes comunes).
@@ -81,7 +93,7 @@ def section_messages(facts: Facts, section: Section) -> list[BaseMessage]:
         SystemMessage(GENERATOR_RULES),
         HumanMessage(
             f"{SECTION_TASKS[section]}\nExtensión aproximada: {words} palabras.\n\n"
-            f"Datos:\n{_join(lines)}"
+            f"Datos:\n{_join(lines)}\n\n{NAMES_REMINDER}"
         ),
     ]
 
@@ -96,10 +108,9 @@ def summary_messages(facts: Facts, written: dict[Section, str]) -> list[BaseMess
     return [
         SystemMessage(GENERATOR_RULES),
         HumanMessage(
-            "Escribe el contenido de la sección \"Resumen\" (sin título): 80 a 120 palabras, con lo más destacado. "
-            "No enumeres todas las rutas.\n\n"
+            f"{SECTION_TASKS["summary"]}\n\n"
             f"Datos generales:\n{_join(describe_section(facts, 'summary'))}\n\n"
-            f"Secciones ya escritas:\n{other_sections}"
+            f"Secciones ya escritas:\n{other_sections}\n\n{NAMES_REMINDER}"
         ),
     ]
 
@@ -113,7 +124,7 @@ def full_messages(facts: Facts) -> list[BaseMessage]:
         f"- similarities: {SECTION_TASKS['similarities']}",
         f"- differences: {SECTION_TASKS['differences']}",
         f"- common_genes: {SECTION_TASKS['common_genes']}",
-        "- summary: Escribe el contenido de la sección \"Resumen\" (sin título): 80 a 120 palabras con lo más destacado, coherente con las demás secciones. No enumeres todas las rutas.",
+        f"- summary: {SECTION_TASKS["summary"]}",
     ])
 
     return [
@@ -122,7 +133,7 @@ def full_messages(facts: Facts) -> list[BaseMessage]:
             "Genera las cuatro secciones de la explicación.\n\n"
             f"Instrucciones por sección:\n{tasks}\n\n"
             f"{MARKER_FORMAT}\n\n"
-            f"Datos:\n{formatted_data}"
+            f"Datos:\n{formatted_data}\n\n{NAMES_REMINDER}"
         ),
     ]
 
@@ -189,7 +200,9 @@ def correction_messages(
             f"{MARKER_FORMAT}\n\n"
             f"Datos:\n{data}\n\n"
             f"Explicación actual (cada sección tras su marcador):\n{explanation}\n\n"
-            f"Errores:\n{error_lines}"
+            f"Errores:\n{error_lines}\n\n"
+            "Al corregir, mantén las etiquetas de rutas, genes y tipos celulares en el texto que conserves. "
+            f"{NAMES_REMINDER}"
         ),
     ]
 
@@ -217,7 +230,8 @@ def judge_messages(facts: Facts, text: str) -> list[BaseMessage]:
 
     return [
         SystemMessage(JUDGE_RULES),
-        HumanMessage(f"Datos:\n{_join(lines)}\n\nExplicación:\n{text}"),
+        # The judge reads plain text: the tags are for the code.
+        HumanMessage(f"Datos:\n{_join(lines)}\n\nExplicación:\n{strip_tags(text)}"),
     ]
 
 
