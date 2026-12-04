@@ -4,9 +4,10 @@ from langchain_core.messages import AIMessage
 
 from src.api.models.explanation_models import ExplanationResponse
 from src.explanation.chat_models import InvalidOutputError
-from src.explanation.pathway_names import pretty_pathway, prettify_pathways
+from src.explanation.pathway_names import prettify_pathways, pretty_pathway
 from src.explanation.section_writer import read_marked_sections, strip_leading_titles
-from src.explanation.sections import complete_sections, render_text
+from src.explanation.sections import complete_sections, limitations_text, render_text
+from src.explanation.tags import strip_tags
 
 MARKED = (
     "Aquí va:\n[[similarities]]\n# Similitudes\n\n## Otro\n- uno\n### Subtítulo\n- dos\n\n"
@@ -43,6 +44,9 @@ def test_render_text_adds_the_titles_to_written_and_code_filled_sections():
     assert "## Diferencias\n- " in text  # Filled by code.
     assert not any(body.lstrip().startswith("#") for body in sections.values())
 
+    full = render_text(facts, sections, include_limitations=True)
+    assert f"## Limitaciones\n{limitations_text(facts)}" in full
+
 
 @pytest.mark.parametrize(
     ("pathway_id", "expected"),
@@ -76,7 +80,7 @@ def test_final_text_and_excerpts_are_readable_but_checks_saw_raw_ids():
 
     class Model:
         def invoke(self, messages, config=None):
-            return AIMessage(content="- HALLMARK_P53_PATHWAY, HALLMARK_HYPOXIA y TP53. El gen ZZZ9.")
+            return AIMessage(content="- HALLMARK_P53_PATHWAY, HALLMARK_HYPOXIA y TP53. El gen <g>ZZZ9</g>.")
 
     deps = ExplanationDependencies(
         generator=ModelChoice(provider="gemini", model_id="g"),
@@ -89,8 +93,16 @@ def test_final_text_and_excerpts_are_readable_but_checks_saw_raw_ids():
     final = list(stream_explanation(sample_facts(), 1, deps))[-1]
 
     assert isinstance(final, ExplanationResponse)
-    assert "HALLMARK_" not in final.text and "p53 pathway" in final.text
+    assert "HALLMARK_" not in strip_tags(final.text)
+    assert '<pw id="HALLMARK_P53_PATHWAY">p53 pathway</pw>' in final.text
     errors = [e for e in final.verification.errors if e.check == "unknown_gene"]
     assert errors  # Found with the raw ids...
-    assert all("HALLMARK_" not in e.excerpt and e.excerpt in final.text for e in errors)  # ...shown readable.
+    by_id = {s.id: s for s in final.sections}
+    assert all(
+        "HALLMARK_" not in e.excerpt
+        and e.excerpt in final.text
+        and e.excerpt in by_id[e.section].text
+        for e in errors
+    )  # ...shown readable and present in both text and its section.
     assert final.facts["pathways"][0]["pathway_id"] == "HALLMARK_P53_PATHWAY"
+    

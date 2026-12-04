@@ -85,9 +85,9 @@ def test_check_explanation_tags_sections_and_ignores_list_numbers():
     facts = sample_facts()
     sections = {
         "summary": "Resumen general sin errores.",
-        "similarities": "1. Fibroblasts y Macrophages comparten HALLMARK_P53_PATHWAY.",
-        "differences": "HALLMARK_INVENTADA aparece aquí.\n2. HALLMARK_HYPOXIA es opuesta.",
-        "common_genes": "Se omite el gen aquí.",  # TP53 is in similarities? Not mentioned -> omission in common_genes
+        "similarities": "1. <c>Fibroblasts</c> y <c>Macrophages</c> comparten <pw>HALLMARK_P53_PATHWAY</pw>.",
+        "differences": "<pw>HALLMARK_INVENTADA</pw> aparece aquí.\n2. <pw>HALLMARK_HYPOXIA</pw> es opuesta.",
+        "common_genes": "Se omite el gen aquí.",  # TP53 not mentioned -> omission in common_genes
     }
 
     errors = check_explanation(facts, sections)
@@ -95,11 +95,11 @@ def test_check_explanation_tags_sections_and_ignores_list_numbers():
     # List numbers "1." / "2." must NOT trigger unknown_number
     assert not any(e.check == "unknown_number" for e in errors)
 
-    # Invented pathway is tagged with "differences" and only that line as excerpt
+    # Invented pathway is tagged with "differences" and only that tag as excerpt
     invented = [e for e in errors if e.check == "unknown_pathway"]
     assert len(invented) == 1
     assert invented[0].section == "differences"
-    assert invented[0].excerpt == "HALLMARK_INVENTADA aparece aquí."
+    assert invented[0].excerpt == "<pw>HALLMARK_INVENTADA</pw>"
 
     # Omission of TP53 is tagged with "common_genes"
     omissions = [e for e in errors if e.check == "omission"]
@@ -156,3 +156,10 @@ def test_full_graph_end_to_end_with_fake_models():
     assert isinstance(final, ExplanationResponse)
     assert final.verification.verified is True
     assert "- - " not in final.text  # No double bullets
+    assert [s.id for s in final.sections] == [
+        "summary", "similarities", "differences", "common_genes", "limitations"
+    ]
+    assert [s.title for s in final.sections] == [
+        "Resumen", "Similitudes", "Diferencias", "Genes comunes", "Limitaciones"
+    ]
+    assert all(s.text and f"## {s.title}\n{s.text}" in final.text for s in final.sections)

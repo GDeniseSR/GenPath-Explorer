@@ -15,6 +15,7 @@ from src.explanation import config
 from src.explanation.dependencies import ExplanationDependencies
 from src.explanation.schemas import JudgeReport
 from src.explanation.service import stream_explanation
+from src.explanation.tags import strip_tags
 
 GOOD = ["- HALLMARK_P53_PATHWAY en Fibroblasts y Macrophages.", "- TP53 y HALLMARK_HYPOXIA."]
 
@@ -29,7 +30,7 @@ def marked(similarities="", differences="", common_genes="", summary=""):
 
 
 def draft(bad=0):
-    differences = "\n".join(f"HALLMARK_INVENTADA_{'X' * i}" for i in range(bad)) or "HALLMARK_HYPOXIA"
+    differences = "\n".join(f"<pw>HALLMARK_INVENTADA_{'X' * i}</pw>" for i in range(bad)) or "HALLMARK_HYPOXIA"
     return marked(GOOD[0], differences, "TP53", "Resumen.")
 
 
@@ -78,6 +79,7 @@ def test_correction_fixes_critical_error():
     assert final.verification.verified and final.verification.corrections_used == 1
     assert corrections(events) == [1]
     assert "HALLMARK_INVENTADA" not in final.text
+    assert all("HALLMARK_INVENTADA" not in s.text for s in final.sections)
     # The correction call received the error and the previous text.
     sent = "\n".join(str(m.content) for m in calls[1])
     assert "HALLMARK_INVENTADA" in sent and "crítico" in sent
@@ -111,7 +113,12 @@ def test_only_sections_with_errors_are_rewritten():
     assert final.verification.verified and final.verification.corrections_used == 1
     # The sections that were not returned keep their text.
     # The final text has the readable names and the titles added by code.
-    assert "p53 pathway en Fibroblasts" in final.text and "## Resumen\nResumen." in final.text
+    assert "p53 pathway en Fibroblasts" in strip_tags(final.text)
+    assert "## Resumen\nResumen." in final.text
+    by_id = {s.id: s for s in final.sections}
+    assert "p53 pathway en Fibroblasts" in strip_tags(by_id["similarities"].text)
+    assert "Hypoxia" in strip_tags(by_id["differences"].text)
+    assert by_id["summary"].text == "Resumen."
     sent = "\n".join(str(m.content) for m in calls[1])
     assert "que debes reescribir: differences." in sent
 
@@ -154,6 +161,6 @@ def correction_prompt_for_differences():
     from src.explanation.prompts import correction_messages
 
     errors = [ExplanationError(severity="critical", check="unknown_pathway", message="X",
-                               excerpt="HALLMARK_INVENTADA", section="differences")]
+                               excerpt="<pw>HALLMARK_INVENTADA</pw>", section="differences")]
     written = {"similarities": "S", "differences": "D", "common_genes": "G", "summary": "R"}
     return correction_messages(sample_facts(), written, errors)[1].content

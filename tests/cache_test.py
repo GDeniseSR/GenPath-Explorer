@@ -60,6 +60,10 @@ def test_cache_flow(tmp_path):
 
         cached = client.post(url + "/cached", json=BODY).json()["explanation"]
         assert cached["cached_at"] and cached["data_version"] == 5
+        assert [s["id"] for s in cached["sections"]] == [
+            "summary", "similarities", "differences", "common_genes", "limitations"
+        ]
+        assert all(f"## {s['title']}\n{s['text']}" in cached["text"] for s in cached["sections"])
 
         second = client.post(url, json=BODY)  # Served from the cache: no model call.
         assert events(second) == ["result"] and len(calls) == n
