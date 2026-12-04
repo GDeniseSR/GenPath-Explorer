@@ -221,6 +221,11 @@ def _fix_tag(known: KnownNames, kind: TagKind, name: str, report: TagReport) -> 
             report.add(other, "retagged")
             return tag(other, name)
 
+    for other in KINDS:
+        if other != kind and (fixed := _repair(known, other, name)) is not None:
+            report.add(other, "retagged")
+            return tag(other, fixed)
+
     report.add(kind, "unknown")
     return tag(kind, name)
 

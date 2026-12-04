@@ -2,7 +2,6 @@ import threading
 import time
 from unittest import mock
 
-from graph_test import sample_facts
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
@@ -16,6 +15,7 @@ from src.explanation.dependencies import ExplanationDependencies
 from src.explanation.schemas import JudgeReport
 from src.explanation.service import stream_explanation
 from src.explanation.tags import strip_tags
+from tests.explanation.graph_test import sample_facts
 
 GOOD = ["- HALLMARK_P53_PATHWAY en Fibroblasts y Macrophages.", "- TP53 y HALLMARK_HYPOXIA."]
 

@@ -1,7 +1,6 @@
 from unittest import mock
 
 from fastapi.testclient import TestClient
-from graph_test import FakeModel, sample_facts
 from langchain_core.messages import AIMessage
 
 from src.api import explanation as api
@@ -9,6 +8,7 @@ from src.api.models.explanation_models import ExplanationSettings, ModelChoice
 from src.app import create_app
 from src.app_context import AppContext
 from src.database import Database
+from tests.explanation.graph_test import FakeModel, sample_facts
 
 BODY = {"collection": "Hallmark", "cell_types": ["Fibroblasts", "Macrophages"]}
 GOOD = AIMessage(content="- HALLMARK_P53_PATHWAY en Fibroblasts y Macrophages.\n- TP53 y HALLMARK_HYPOXIA.")

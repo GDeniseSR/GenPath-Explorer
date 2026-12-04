@@ -1,5 +1,4 @@
 import pytest
-from graph_test import sample_facts
 from langchain_core.messages import AIMessage
 
 from src.api.models.explanation_models import ExplanationResponse
@@ -8,6 +7,7 @@ from src.explanation.pathway_names import prettify_pathways, pretty_pathway
 from src.explanation.section_writer import read_marked_sections, strip_leading_titles
 from src.explanation.sections import complete_sections, limitations_text, render_text
 from src.explanation.tags import strip_tags
+from tests.explanation.graph_test import sample_facts
 
 MARKED = (
     "Aquí va:\n[[similarities]]\n# Similitudes\n\n## Otro\n- uno\n### Subtítulo\n- dos\n\n"
