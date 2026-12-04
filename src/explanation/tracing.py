@@ -32,7 +32,7 @@ import os
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from importlib.util import find_spec
-from typing import Any
+from typing import Any, Literal
 
 from src.explanation import config
 from src.paths import APP_DATA_DIR
@@ -266,6 +266,42 @@ class TraceRun:
                 self._live.end()
             except Exception:
                 logger.warning("The root span of the trace could not be ended.", exc_info=True)
+
+    def log_scores(
+        self,
+        scores: dict[str, float | int | None],
+        *,
+        source_id: str,
+        source_type: Literal["CODE", "LLM_JUDGE", "HUMAN"] = "CODE",
+    ) -> None:
+        """Numeric scores of the whole trace (MLflow assessments): the list shows them as
+        columns, and they can be sorted and filtered as numbers. Scores that are None are skipped.
+
+        source_type says who gave the scores: "CODE" for checks made by code, "LLM_JUDGE" for a
+        model (source_id: its name), "HUMAN" for a person. It can be called several times with
+        different sources, as long as it is before close().
+
+        Call it before close(): MLflow does not find a trace that has already been closed.
+        """
+
+        if self._manager is None or self._live is None:
+            return
+
+        def log():
+            try:
+                import mlflow
+                from mlflow.entities import AssessmentSource
+
+                source = AssessmentSource(source_type=source_type, source_id=source_id)
+                for name, value in scores.items():
+                    if value is not None:
+                        mlflow.log_feedback(
+                            trace_id=self._live.trace_id, name=name, value=value, source=source
+                        )
+            except Exception:
+                logger.debug("Trace scores skipped.", exc_info=True)
+
+        self._context.run(log)
 
     def finish_trace(self, *, request_preview: str, response_preview: str, **tags: str) -> None:
         """Tags and previews of the whole trace, to search and read them in the list."""

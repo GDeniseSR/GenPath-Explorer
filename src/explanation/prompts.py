@@ -3,6 +3,7 @@
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from src.api.models.explanation_models import ExplanationError
+from src.explanation import config
 from src.explanation.facts import Facts
 from src.explanation.sections import (
     MARKED_SECTIONS,
@@ -21,20 +22,20 @@ GENERATOR_RULES = """\
 Explicas en español los resultados de un análisis GSEA. Usa únicamente los datos recibidos.
 
 1. Escribe los nombres de rutas, genes y tipos celulares IDÉNTICOS a los datos, carácter por carácter, incluso en el resumen. No elimines ningún prefijo ni carácter, no los traduzcas, no los abrevies, no cambies mayúsculas o minúsculas y no inventes nombres. Por ejemplo: HALLMARK_IL6_JAK_STAT3_SIGNALING -> <pw>HALLMARK_IL6_JAK_STAT3_SIGNALING</pw>.
-2. Cada ruta, gen y tipo celular va entre sus etiquetas, igual que en los datos: <pw>HALLMARK_IL6_JAK_STAT3_SIGNALING</pw>, <g>STAT3</g>, <c>CD4 T</c>. Copia siempre la etiqueta de apertura y la de cierre. Dentro de las etiquetas solo va el nombre, nunca texto adicional ni formato. No uses otras etiquetas.
+2. Cada ruta, gen y tipo celular va entre sus etiquetas, igual que en los datos: <pw>HALLMARK_IL6_JAK_STAT3_SIGNALING</pw>, <g>STAT3</g>, <c>CD4 T</c>. Escribe siempre la etiqueta de apertura y la de cierre. Dentro de las etiquetas solo va el nombre, nunca texto adicional ni formato. No uses otras etiquetas.
 3. Expresa la dirección solo con "enriquecida" o "suprimida".
 4. Copia las cifras tal como aparecen, con coma decimal. No calcules cifras nuevas.
 5. No atribuyas causas, activación, inhibición ni conclusiones biológicas.
 6. Utiliza formato markdown.
 7. No escribas los títulos de las secciones ("Resumen", "Similitudes", "Diferencias", "Genes comunes"): los añade el sistema. Escribe los marcadores de sección sólo si se piden explícitamente. Empieza directamente con el contenido.
-8. Escribe párrafos breves y conectados. Utiliza subtítulos a partir de H3 (###) o más pequeños; nunca uses títulos H1 ni H2. Utiliza listas con guiones en lugar de listas numeradas cuando sea necesario. Preferir texto bien estructurado a una lista larga.
+8. Escribe párrafos breves y conectados. Utiliza subtítulos a partir de H3 (###) o más pequeños cuando sea necesario; nunca uses títulos H1 ni H2. Utiliza listas con guiones en lugar de listas numeradas cuando sea necesario.
 9. Agrupa las rutas por sentido, amplitud (número de tipos celulares) y tipo celular en lugar de enumerarlas una a una con su NES y p-valor repetidos; incluye cifras de NES solo cuando aporten contexto.
 10. Evita repetir información redundante.
 """
 
 # The last thing the model reads in every task: small models forget the first rules.
 NAMES_REMINDER = (
-    "Recuerda: copia las rutas, genes y tipos celulares idénticos a los datos, "
+    "Recuerda: escribe las rutas, genes y tipos celulares idénticos a los datos, "
     "cada uno entre sus etiquetas (<pw>, <g>, <c>), con apertura y cierre."
 )
 
@@ -201,7 +202,7 @@ def correction_messages(
             f"Datos:\n{data}\n\n"
             f"Explicación actual (cada sección tras su marcador):\n{explanation}\n\n"
             f"Errores:\n{error_lines}\n\n"
-            "Al corregir, mantén las etiquetas de rutas, genes y tipos celulares en el texto que conserves. "
+            "Al corregir, escribe todas las rutas, genes y tipos celulares entre sus etiquetas, también en el texto que conserves. "
             f"{NAMES_REMINDER}"
         ),
     ]
@@ -236,4 +237,5 @@ def judge_messages(facts: Facts, text: str) -> list[BaseMessage]:
 
 
 def _join(lines: list[str]) -> str:
-    return "\n".join(lines)
+    text = "\n".join(lines)
+    return text if config.TAGS_IN_DATA else strip_tags(text)

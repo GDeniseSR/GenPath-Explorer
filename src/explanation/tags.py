@@ -1,6 +1,6 @@
 """The tags that mark pathways, genes and cell types in the text.
 
-The models write them (<pw>HALLMARK_X</pw>, <g>STAT3</g>, <c>CD4 T</c>) and the
+The models write them (<pw>HALLMARK_X</pw>, <gene>STAT3</gene>, <ct>CD4 T</ct>) and the
 facts sent to them already have them. Everything that needs to know where a name is (the
 checks, the omissions, the pretty names, the interface) reads the tags: no regex has to
 guess what is a gene.
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 TagKind = Literal["pathway", "gene", "cell_type"]
 KINDS: tuple[TagKind, ...] = ("pathway", "cell_type", "gene")  # Also the priority of a shared name.
 
-TAG_NAMES: dict[TagKind, str] = {"pathway": "pw", "gene": "gene", "cell_type": "ct"}
+TAG_NAMES: dict[TagKind, str] = {"pathway": "pw", "gene": "g", "cell_type": "c"}
 _ALTERNATION = "|".join(TAG_NAMES.values())
 _KIND_OF_TAG: dict[str, TagKind] = {tag: kind for kind, tag in TAG_NAMES.items()}
 
@@ -322,3 +322,28 @@ def display_tags(text: str, pathway_ids: set[str] | frozenset[str]) -> str:
         return f'<pw id="{match.group(2)}">{pretty_pathway(match.group(2))}</pw>'
 
     return TAG_PATTERN.sub(show, text)
+
+
+# ------------------------------------------------------------------ the whole trace
+
+def trace_summary(reports: list[dict]) -> dict[str, float | int | None]:
+    """The tag stats of a whole explanation, flat, for the tags of the trace.
+
+    reports are the TagReport.summary() of every check, the first one for the text as the
+    model wrote it. The rates of that first check are the ones that measure the model: later
+    checks see texts that were already fixed, so they are only averaged.
+    """
+
+    if not reports:
+        return {}
+
+    first = reports[0]
+    rates = [r["all"]["clean_rate"] for r in reports if r["all"]["clean_rate"] is not None]
+
+    return {
+        "tag_clean_rate": first["all"]["clean_rate"],
+        **{f"tag_clean_rate_{kind}": first[kind]["clean_rate"] for kind in KINDS},
+        "tag_clean_rate_avg": round(sum(rates) / len(rates), 3) if rates else None,
+        "tag_untagged_unknown_ids": first["untagged_unknown_ids"]["count"],
+        "tag_malformed": first["all"]["malformed"],
+    }

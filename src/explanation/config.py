@@ -74,6 +74,10 @@ MAX_PARALLEL_CALLS = 3
 # Provider error kinds that trigger falling back to an alternative model/provider.
 FALLBACK_ERROR_KINDS = ("rate_limit", "unavailable", "invalid_output", "too_large")
 
+# Whether the data in the prompts (the facts)
+# has the <pw>/<g>/<c> tags. The models are always told to write them.
+TAGS_IN_DATA = False
+
 # Whether to record the explanation steps as MLflow traces when mlflow is installed.
 TRACING_ENABLED = True
 

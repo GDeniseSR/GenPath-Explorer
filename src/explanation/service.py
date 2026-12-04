@@ -16,6 +16,7 @@ from src.explanation.dependencies import ExplanationDependencies
 from src.explanation.facts import Facts
 from src.explanation.graph import build_explanation_graph
 from src.explanation.section_writer import write_explanation
+from src.explanation.tags import trace_summary
 from src.explanation.tracing import TraceRun, errors_for_trace
 
 ExplanationEvent = (
@@ -67,20 +68,32 @@ def stream_explanation(
             return
 
         result = final_state["result"]
-        _describe_result(run, result)
+        _describe_result(run, result, final_state.get("tag_stats", []))
         run.close()
         yield result
     finally:
         run.close(sys.exc_info()[1])  # Does nothing if it is already closed.
 
 
-def _describe_result(run: TraceRun, result: ExplanationResponse | ExplanationFailure) -> None:
-    """The verdict in the root span, and the tags and previews that the trace list shows."""
+def _describe_result(
+    run: TraceRun, result: ExplanationResponse | ExplanationFailure, tag_stats: list[dict]
+) -> None:
+    """The verdict in the root span, and the tags and previews that the trace list shows.
+
+    The tag metrics are scores of the trace, so the list can show and sort them without opening it.
+    """
+
+    tag_metrics = trace_summary(tag_stats)
+    run.log_scores(tag_metrics, source_id="tags")  # Before close(), which comes after this function.
 
     if isinstance(result, ExplanationFailure):
-        run.root.outputs({"result": "failure", "errors": [e.model_dump() for e in result.errors]})
+        run.root.outputs(
+            {"result": "failure", "errors": [e.model_dump() for e in result.errors], "tag_metrics": tag_metrics}
+        )
         run.finish_trace(
-            request_preview="explanation", response_preview=f"failure: {result.error.kind}", result="failure"
+            request_preview="explanation",
+            response_preview=f"failure: {result.error.kind}",
+            result="failure",
         )
         return
 
@@ -94,6 +107,7 @@ def _describe_result(run: TraceRun, result: ExplanationResponse | ExplanationFai
             "fallbacks": len(result.fallbacks),
             "time_limit": result.time_limit,
             "remaining_errors": errors_for_trace(verification.errors),
+            "tag_metrics": tag_metrics,
             "text": result.text,
         }
     )

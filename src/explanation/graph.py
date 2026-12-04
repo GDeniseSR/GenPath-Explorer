@@ -6,8 +6,9 @@ serious errors, the model corrects it (up to max_corrections times, while there 
 time) and the new text is checked and judged again. The best attempt is returned.
 """
 
+import operator
 import time
-from typing import Literal
+from typing import Annotated, Literal
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -57,6 +58,8 @@ class ExplanationState(GenerationOutput):
     judge_errors: list[ExplanationError]
     judge_timed_out: bool
     judge_used: bool
+    # What the checks fixed in the tags of the model, one summary per check (see tags.trace_summary).
+    tag_stats: Annotated[list[dict], operator.add]
 
     # The correction loop.
     best: Attempt  # The best version so far.
@@ -88,7 +91,7 @@ def check(state: ExplanationState, runtime: NodeRuntime) -> dict:
         sections = complete_sections(state["facts"], written)
         errors = check_explanation(state["facts"], sections)
         trace.outputs({**errors_for_trace(errors), "tags": report.summary()})
-        return {"code_errors": errors, "sections": written}
+        return {"code_errors": errors, "sections": written, "tag_stats": [report.summary()]}
 
 
 def judge(state: ExplanationState, runtime: NodeRuntime) -> dict:
