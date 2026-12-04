@@ -56,7 +56,7 @@ def seed_sample_folders(database: Database, sample_dirs: list[Path]) -> list[int
                 continue
 
             default_name, source = SAMPLE_METADATA.get(
-                folder_key.lower(), (folder_key, "upload")
+                folder_key.lower(), (folder_key, "real")
             )
             dataset_id = database.create_dataset(
                 name=default_name,
@@ -69,7 +69,8 @@ def seed_sample_folders(database: Database, sample_dirs: list[Path]) -> list[int
                 try:
                     with file_path.open("rb") as handle:
                         table = read_file(UploadFile(file=handle, filename=file_path.name))
-                except Exception as exc:
+                        
+                except Exception as exc:  # noqa: BLE001
                     logger.warning("Failed to read sample file %s: %s", file_path, exc)
                     continue
 
