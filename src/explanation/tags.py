@@ -20,9 +20,9 @@ from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Literal
 
-from src.explanation.pathway_names import (
-    DATABASE_PREFIX_PATTERN,
-    DATABASE_PREFIXES,
+from src.pathway_names import (
+    COLLECTION_PREFIX_PATTERN,
+    COLLECTION_PREFIXES,
     pretty_pathway,
 )
 
@@ -42,7 +42,7 @@ TAG_PATTERN = re.compile(rf"<({_ALTERNATION})>([^<>\n]*)</\1>")
 TAG_TOKEN_PATTERN = re.compile(rf"</?(?:{_ALTERNATION})\b[^<>\n]*>")
 # Something shaped like a pathway id (HALLMARK_FOO_BAR). Used only to count, in the trace, the ones
 # that the model wrote without tags and that are not in the facts: the checks cannot see them.
-ID_SHAPED_PATTERN = re.compile(rf"(?<![\w-])(?:{DATABASE_PREFIXES})_[A-Z0-9]+(?:_[A-Z0-9]+)*(?![\w-])")
+ID_SHAPED_PATTERN = re.compile(rf"(?<![\w-])(?:{COLLECTION_PREFIXES})_[A-Z0-9]+(?:_[A-Z0-9]+)*(?![\w-])")
 MAX_LISTED_UNTAGGED = 10
 
 MARKDOWN_FORMAT_PATTERN = re.compile(r"\*\*|__|`|(?<!\w)\*(?!\w)")
@@ -118,7 +118,7 @@ def _key(kind: TagKind, name: str) -> str:
 
     text = " ".join(name.split())
     if kind == "pathway":
-        return DATABASE_PREFIX_PATTERN.sub("", text.replace(" ", "_").upper())
+        return COLLECTION_PREFIX_PATTERN.sub("", text.replace(" ", "_").upper())
     if kind == "cell_type":
         # Singular or plural (Macrophage / Macrophages). Nothing fuzzier and only on cell types
         return text.casefold().removesuffix("s")

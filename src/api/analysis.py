@@ -26,9 +26,12 @@ from src.api.models.analysis_models import (
     PairResponse,
     PathwayRequest,
     PathwayResponse,
+    PrettifyPathwaysRequest,
+    PrettifyPathwaysResponse,
 )
 from src.app_context import AppContext
 from src.filters import AnalysisFilters
+from src.pathway_names import pretty_pathway
 
 router = APIRouter(tags=["analysis"])
 
@@ -170,3 +173,15 @@ def get_recurring_genes(request: Request, dataset_id: int, data: GenesRequest) -
     ]
 
     return {"data_version": data_version, "genes": genes}
+
+
+@router.post("/pathways/pretty")
+def prettify_pathway_ids(data: PrettifyPathwaysRequest) -> PrettifyPathwaysResponse:
+    """Return readable names for the given pathway IDs."""
+
+    return {
+        "names": {
+            pathway_id: pretty_pathway(pathway_id)
+            for pathway_id in dict.fromkeys(data.pathway_ids)
+        }
+    }
