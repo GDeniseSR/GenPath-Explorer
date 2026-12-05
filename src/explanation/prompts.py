@@ -28,9 +28,11 @@ Explicas en español los resultados de un análisis GSEA. Usa únicamente los da
 5. No atribuyas causas, activación, inhibición ni conclusiones biológicas.
 6. Utiliza formato markdown.
 7. No escribas los títulos de las secciones ("Resumen", "Similitudes", "Diferencias", "Genes comunes"): los añade el sistema. Escribe los marcadores de sección sólo si se piden explícitamente. Empieza directamente con el contenido.
-8. Escribe párrafos breves y conectados. Utiliza subtítulos a partir de H3 (###) o más pequeños cuando sea necesario; nunca uses títulos H1 ni H2. Utiliza listas con guiones en lugar de listas numeradas cuando sea necesario.
-9. Agrupa las rutas por sentido, amplitud (número de tipos celulares) y tipo celular en lugar de enumerarlas una a una con su NES y p-valor repetidos; incluye cifras de NES solo cuando aporten contexto.
+8. Escribe párrafos breves y conectados. Utiliza subtítulos a partir de H3 (###) o H4 (###) cuando sea necesario; nunca uses títulos H1 ni H2. Utiliza listas con guiones solo cuando ayuden a resumir grupos, nunca listas numeradas.
+9. Agrupa las rutas que compartan exactamente el mismo sentido y tipos celulares en lugar de enumerarlas una a una; evita repetir cifras de NES tras cada ruta (inclúyelas solo puntualmente si aportan contexto).
 10. Evita repetir información redundante.
+11. Evitar enumeraciones.
+12. Aunque se pida un párrafo en prosa, puedes utilizar listas y saltos de línea para facilitar su lectura.
 """
 
 CELL_TYPE_EXAMPLE = "CD4 T"  # The cell type of the example in the rules.
@@ -75,30 +77,38 @@ MARKER_FORMAT = (
 
 SECTION_TASKS: dict[Section, str] = {
     "similarities": (
-        "Escribe el contenido de la sección \"Similitudes\" (sin título): parecido entre tipos celulares y rutas con el mismo "
-        "sentido, agrupadas por sentido, amplitud y tipos celulares. Menciona todas las rutas."
+        "Escribe el contenido de \"Similitudes\" (sin título). Empieza con una sección breve "
+        "que cite solo las 2-4 parejas de tipos celulares con mayor o menor similitud."
+        "Presenta a continuación las rutas con el mismo sentido, agrupadas por sentido y cantidad de tipos. "
+        "Menciona todas las rutas."
     ),
     "differences": (
-        "Escribe el contenido de la sección \"Diferencias\" (sin título): rutas con sentido opuesto o mezclado (indicando en "
-        "qué tipos está enriquecida y en cuáles suprimida) y rutas específicas agrupadas por "
-        "tipo celular y sentido. Menciona todas las rutas."
+        "Escribe el contenido de \"Diferencias\" (sin título) en prosa con subtítulos H3, sin listar "
+        "las rutas una a una en viñetas: describe las rutas con sentido opuesto o mezclado —agrupando "
+        "las que compartan los mismos tipos enriquecidos y suprimidos— y las rutas específicas "
+        "agrupadas por tipo celular y sentido. Menciona todas las rutas sin repetir sus NES. "
     ),
     "common_genes": (
-        "Escribe el contenido de \"Genes comunes\" (sin título) en 1-2 párrafos breves. "
-        "Resume las rutas principales con genes comunes (máx. 3 genes por ruta) y menciona todos los "
-        "genes recurrentes con su número de rutas y tipos (máx. 2 rutas de ejemplo por gen). "
+        "Escribe el contenido de \"Genes comunes\" (sin el título principal de la sección) "
+        "en prosa, sin listas que enumeren genes o rutas, organizado en dos subsecciones H3: "
+        "«### Resumen de rutas y genes comunes» y «### Genes recurrentes» (omite una subsección "
+        "solo si no hay datos para ella). Cada una de 2 o 3 párrafos breves de 2-3 frases separados "
+        "por una línea en blanco. "
+        "En la primera, agrupa las rutas según sus genes compartidos o temática (máx. 3 genes por ruta). "
+        "En la segunda, menciona todos los genes recurrentes con su número exacto de rutas y tipos "
+        "celulares (máx. 2 rutas de ejemplo por gen; puedes agrupar los que coincidan en cifras). "
         "Asigna cada ruta solo a su tipo celular exacto: nunca escribas «ruta A y ruta B en tipo 1 y tipo 2» "
         "si el gen no aparece en ambas rutas en ambos tipos."
     ),
     "summary": (
         "Escribe el contenido de la sección \"Resumen\" (sin título): 80 a 120 palabras con lo más destacado, coherente con las demás secciones. "
-        "No enumeres todas las rutas. Añadir las etiquetas para los genes, rutas y células, y mantener sus nombres en su formato e idioma original, sin parafrasear."
-    )
+        "Resalta patrones globales (grupos de tipos de células similares, genes o rutas muy comunes), sin extrapolar conclusiones biológicas o médicas. "
+        "No enumeres todas las rutas. Añade las etiquetas para los genes, rutas y células, y mantén sus nombres en su formato e idioma original, sin parafrasear."
+    ),
 }
 
 JUDGE_RULES = """\
 Revisas una explicación de resultados GSEA comparándola con los datos. Solo los datos son válidos.
-Las cifras exactas de NES y p-valores ya se validan por código, no marques como errores de groundness o consistency valores numéricos de NES o significancia.
 Busca:
 - groundedness: afirmaciones que los datos no respaldan.
 - consistency: afirmaciones que se contradicen entre sí, o al resto del texto. La redacción es incorrecta o hay artefactos en el texto.
