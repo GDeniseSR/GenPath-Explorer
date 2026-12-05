@@ -1,4 +1,5 @@
 import logging
+import time
 from collections import Counter
 from datetime import datetime
 from typing import Annotated, Any
@@ -66,13 +67,14 @@ def import_files_into_dataset(
 
     for file in files:
         file_name = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+        started = time.monotonic()
 
         try:
             table = read_file(file)
             information = process_file(file_name, table)
             file_id = database.save_file(dataset_id, file_name, information, table_to_raw_rows(table))
         except Exception as exc:
-            logger.exception("Could not import %s", file_name)
+            logger.exception("Could not import %s into dataset %s.", file_name, dataset_id)
             results.append({
                 "file_id": None,
                 "filename": file_name,
@@ -81,6 +83,20 @@ def import_files_into_dataset(
             })
             continue
 
+        # Only the codes of the messages: the contents of the file are never logged.
+        logger.info(
+            "Imported %s into dataset %s as file %s: status %s, %d rows read, %d pathways, "
+            "error %s, warnings %s (%.1f s).",
+            file_name,
+            dataset_id,
+            file_id,
+            information["status"],
+            information["rows_read"],
+            len(information["pathways"]),
+            information["error"]["code"] if information["error"] else None,
+            [warning["code"] for warning in information["warnings"]],
+            time.monotonic() - started,
+        )
         results.append(database.get_file(file_id, include_raw_rows=False))
 
     return results
@@ -122,10 +138,12 @@ def import_files(
     name = data.dataset_name.strip() or f"Dataset {datetime.now():%Y-%m-%d %H:%M}"
     dataset_id = database.create_dataset(name, data.dataset_description)
 
+    logger.info("Importing %d file(s) into the new dataset %s.", len(files), dataset_id)
     results = import_files_into_dataset(database, dataset_id, files)
 
     # Nothing could be read, so there is no reason to keep an empty dataset.
     if all(result["file_id"] is None for result in results):
+        logger.warning("No file of the import could be read: the new dataset %s is removed.", dataset_id)
         database.delete_dataset(dataset_id)
         return {"dataset_id": None, "data_version": None, "files": results}
 
@@ -149,6 +167,7 @@ def add_files(
     if database.get_dataset(dataset_id) is None:
         raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} not found.")
 
+    logger.info("Adding %d file(s) to dataset %s.", len(files), dataset_id)
     results = import_files_into_dataset(database, dataset_id, files)
 
     return {
@@ -273,8 +292,19 @@ def update_file(request: Request, file_id: int, data: UpdateFile) -> FileUpdateR
         table = raw_rows_to_table(file["headers"], file["raw_rows"])
         information = process_file(file["filename"], table, column_mapping, chosen_source)
         database.update_file_processing(file_id, information, chosen_source)
+        logger.info(
+            "File %s processed again with the chosen columns: status %s, %d pathways, "
+            "significance column %s.",
+            file_id,
+            information["status"],
+            len(information["pathways"]),
+            information["significance_source"],
+        )
 
     if data.cell_type is not None or data.collection is not None:
+        logger.info(
+            "File %s: cell type %r, collection %r.", file_id, data.cell_type, data.collection
+        )
         current = database.get_file(file_id, include_raw_rows=False)
         database.update_file(
             file_id,
@@ -299,6 +329,7 @@ def remove_file(request: Request, file_id: int) -> DeleteFileResponse:
         raise HTTPException(status_code=404, detail=f"File {file_id} not found.")
 
     database.delete_file(file_id)
+    logger.info("Deleted file %s of dataset %s.", file_id, file["dataset_id"])
 
     return {"data_version": database.get_dataset(file["dataset_id"])["data_version"]}
 
@@ -375,5 +406,6 @@ def clear_database(request: Request) -> MessageResponse:
     """Delete all data from the database."""
 
     database: Database = request.app.state.context.database
+    logger.warning("Clearing the whole database on request.")
     database.clear_all_data()
     return {"message": "All database data deleted successfully."}

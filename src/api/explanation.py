@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ from src.explanation import config
 from src.explanation.chat_models import create_chat_model
 from src.explanation.config import TIME_BUDGET_SECONDS
 from src.explanation.dependencies import ExplanationDependencies
+from src.explanation.facts import Facts, build_facts
 from src.explanation.llm_providers import (
     ALLOWED_PROVIDERS,
     DEFAULT_FALLBACK_MODELS,
@@ -44,10 +46,11 @@ from src.explanation.llm_providers import (
     same_provider_fallback_model,
 )
 from src.explanation.service import stream_explanation
-from src.explanation.facts import Facts, build_facts
 from src.filters import ComparisonFilters
 
 router = APIRouter(prefix="/explanation", tags=["explanation"])
+
+logger = logging.getLogger(__name__)
 
 SETTINGS_KEY = "explanation_settings"
 
@@ -156,6 +159,7 @@ def prepare_explanation(
     if not refresh:
         cached = load_cached(context.database, dataset_id, key, data_version)
         if cached is not None:
+            logger.info("Explanation of dataset %s: sending the saved one.", dataset_id)
             return PreparedExplanation(facts, data_version, key, dataset_id, None, cached)
 
     if settings.generator is None:
@@ -178,6 +182,18 @@ def prepare_explanation(
         ),
         fallback_judges=_fallback_choices(judge, "judge", settings.use_fallback),
         max_corrections=settings.max_corrections,
+    )
+
+    logger.info(
+        "Explanation of dataset %s requested (refresh=%s): generator %s, judge %s, "
+        "fallback generators %s, fallback judges %s, max corrections %s.",
+        dataset_id,
+        refresh,
+        settings.generator,
+        judge,
+        dependencies.fallback_generators,
+        dependencies.fallback_judges,
+        settings.max_corrections,
     )
 
     return PreparedExplanation(facts, data_version, key, dataset_id, dependencies)
@@ -228,6 +244,13 @@ def get_explanation(
                 event.model_dump(mode="json"),
                 config.MAX_CACHED_EXPLANATIONS_PER_DATASET,
             )
+            logger.info("Explanation of dataset %s saved.", prepared.dataset_id)
+        elif isinstance(event, ExplanationResponse):
+            logger.info(
+                "Explanation of dataset %s not saved: it ran out of time (%s).",
+                prepared.dataset_id,
+                event.time_limit,
+            )
         yield ServerSentEvent(event=EVENT_NAMES[type(event)], data=event)
 
 
@@ -245,6 +268,7 @@ def cancel_explanation(request: Request, dataset_id: int) -> CancelExplanationRe
     """The explanation stops before its next step. A call already sent is not interrupted."""
 
     context: AppContext = request.app.state.context
+    logger.info("Cancellation of the explanation of dataset %s requested.", dataset_id)
     context.explanation_runs.cancel(dataset_id)
 
     return {
@@ -279,12 +303,19 @@ def set_api_key(
 
     try:
         keyring.set_password(APP_SERVICE, provider, api_key)
-    except keyring.errors.NoKeyringError:
+    except keyring.errors.NoKeyringError as exc:
+        logger.exception("The %s API key was not saved: there is no keyring backend.", provider)
         raise HTTPException(
             status_code=500,
             detail="No secure OS keyring backend available on this system.",
-        )
-    
+        ) from exc
+    except keyring.errors.KeyringError:
+        # For example a locked or refusing keyring, or a value that is too long for the OS.
+        logger.exception("The %s API key was not saved.", provider)
+        raise
+
+    logger.info("The %s API key was saved (%d characters).", provider, len(api_key))
+
     context: AppContext = request.app.state.context
     context.models_cache.pop(provider, None)
 
@@ -304,13 +335,16 @@ def delete_api_key(request: Request, provider: AllowedProvider) -> ApiKeyStateRe
     try:
         keyring.delete_password(APP_SERVICE, provider)
     except keyring.errors.PasswordDeleteError:
-        pass
+        logger.info("The %s API key was already deleted.", provider)
     except keyring.errors.NoKeyringError as exc:
+        logger.exception("The %s API key was not deleted: there is no keyring backend.", provider)
         raise HTTPException(
             status_code=500,
             detail="No secure OS keyring backend available on this system.",
         ) from exc
-    
+    else:
+        logger.info("The %s API key was deleted.", provider)
+
     context: AppContext = request.app.state.context
     context.models_cache.pop(provider, None)
     return {"provider": provider, "has_api_key": False}
@@ -341,4 +375,5 @@ def update_settings(request: Request, settings: ExplanationSettings) -> Explanat
             )
 
     context.database.update_preferences({SETTINGS_KEY: settings.model_dump()})
+    logger.info("Explanation settings saved: %s", settings.model_dump())
     return settings

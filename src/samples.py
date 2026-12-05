@@ -30,8 +30,11 @@ def seed_sample_folders(database: Database, sample_dirs: list[Path]) -> list[int
     seeded = database.get_seeded_folders()
     created_ids: list[int] = []
 
+    logger.info("Looking for new sample folders in %s (already seeded: %d).", sample_dirs, len(seeded))
+
     for root in sample_dirs:
         if not root.is_dir():
+            logger.info("Sample folder %s does not exist.", root)
             continue
 
         for folder in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
@@ -53,6 +56,7 @@ def seed_sample_folders(database: Database, sample_dirs: list[Path]) -> list[int
             )
 
             if not data_files:
+                logger.info("Sample folder %s has no data files.", folder)
                 continue
 
             default_name, source = SAMPLE_METADATA.get(
@@ -64,29 +68,43 @@ def seed_sample_folders(database: Database, sample_dirs: list[Path]) -> list[int
                 source=source,
             )
 
-            saved_any = False
+            saved_files = 0
             for file_path in data_files:
+                # One bad sample must not stop the application from starting.
                 try:
                     with file_path.open("rb") as handle:
                         table = read_file(UploadFile(file=handle, filename=file_path.name))
-                except Exception as exc:
-                    logger.warning("Failed to read sample file %s: %s", file_path, exc)
+
+                    information = process_file(file_path.name, table)
+                    database.save_file(
+                        dataset_id,
+                        file_path.name,
+                        information,
+                        table_to_raw_rows(table),
+                    )
+                except Exception:
+                    logger.exception("Failed to import sample file %s.", file_path)
                     continue
 
-                information = process_file(file_path.name, table)
-                database.save_file(
-                    dataset_id,
+                saved_files += 1
+                logger.info(
+                    "Sample file %s: status %s, %d rows read, %d pathways.",
                     file_path.name,
-                    information,
-                    table_to_raw_rows(table),
+                    information["status"],
+                    information["rows_read"],
+                    len(information["pathways"]),
                 )
-                saved_any = True
 
-            if saved_any:
+            if saved_files:
                 database.mark_folder_seeded(folder_key)
                 seeded.add(folder_key)
                 created_ids.append(dataset_id)
+                logger.info(
+                    "Seeded sample folder %s as dataset %d (%d of %d files).",
+                    folder_key, dataset_id, saved_files, len(data_files),
+                )
             else:
+                logger.warning("Nothing could be imported from %s; its dataset was removed.", folder)
                 database.delete_dataset(dataset_id)
 
     return created_ids

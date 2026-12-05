@@ -1,8 +1,12 @@
 import json
+import logging
+import time
 from pathlib import Path
 from typing import Any
 
 from src.paths import GENE_ANNOTATIONS_PATH
+
+logger = logging.getLogger(__name__)
 
 
 class GeneAnnotations:
@@ -16,14 +20,25 @@ class GeneAnnotations:
     def _load(self) -> None:
         self._loaded = True
         if not self.path or not self.path.is_file():
+            logger.error("The gene annotations file is missing (%s): genes will have no details.", self.path)
             return
 
-        self._genes = json.loads(self.path.read_text("utf-8"))
+        started = time.monotonic()
+        try:
+            self._genes = json.loads(self.path.read_text("utf-8"))
+        except (OSError, ValueError):
+            logger.exception("The gene annotations file %s could not be read.", self.path)
+            raise
         self._symbol_by_upper = {s.upper(): s for s in self._genes}
-        
+
         for official, entry in self._genes.items():
             for prev in entry.get("prev_symbols", []):
                 self._prev_symbol_map.setdefault(prev.upper(), official)
+
+        logger.info(
+            "Loaded %d gene annotations from %s (%.1f s).",
+            len(self._genes), self.path, time.monotonic() - started,
+        )
 
     def get(self, symbol: str) -> dict[str, Any] | None:
         if not self._loaded:

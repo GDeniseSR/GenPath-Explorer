@@ -4,13 +4,17 @@ MLflow is a development dependency. Without it (for example in the PyInstaller b
 function here does nothing, and the application never imports it. A problem with MLflow
 never stops an explanation either.
 
-The traces are written by hand and not with mlflow.langchain.autolog(): the autolog records
-every internal runnable of LangChain and LangGraph, which buries the real steps. This is the
-shape of a trace (one level per real step, a number in the name when it repeats):
+The steps are written by hand and not with mlflow.langchain.autolog(): the autolog records
+every internal runnable of LangChain and LangGraph, which buries the real steps. The model calls
+are the exception: they are recorded by the autolog of the provider SDKs (mlflow.groq and
+mlflow.gemini), which sees every real request with its full prompt and its full response.
+This is the shape of a trace (one level per real step, a number in the name when it repeats):
 
     explanation                        models, pathways, deadline -> verified, versions, errors
     |- generate                        mode (by section / single call), sections, fallbacks
-    |  |- write similarities           LLM call: tokens, finish reason, retries as events
+    |  |- write similarities           a model call: attempts and retries as events
+    |  |  |- Completions               one real request (SDK autolog): messages, answer, tokens
+    |  |  `- Completions               ... one for every attempt
     |  |- write differences
     |  |- write common_genes
     |  `- write summary
@@ -18,10 +22,10 @@ shape of a trace (one level per real step, a number in the name when it repeats)
     |  |- invented content             unknown pathways, genes and numbers found
     |  `- omissions                    pathways and genes that the text does not mention
     |- judge (original)
-    |  `- judge review                 LLM call, and the findings of the judge
+    |  `- judge review                 a model call, and the findings of the judge
     |- evaluate (original)             errors against the best attempt, and why it corrects or not
     |- correct 1                       errors sent to the model, sections rewritten, fallbacks
-    |  `- rewrite sections             LLM call
+    |  `- rewrite sections             a model call
     |- check (after correction 1) ...  and so on, until no blocking errors or no corrections left
     `- finalize                        the final verdict
 """
@@ -29,21 +33,24 @@ shape of a trace (one level per real step, a number in the name when it repeats)
 import contextvars
 import logging
 import os
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from contextlib import contextmanager
 from importlib.util import find_spec
 from typing import Any, Literal
 
 from src.explanation import config
+from src.logging_setup import run_id_var
 from src.paths import APP_DATA_DIR
 
 logger = logging.getLogger(__name__)
 
-# Long texts are cut in the traces so they stay readable.
-MAX_TEXT_CHARS = 4000
+# The texts are never cut: a prompt or an answer that is not complete is useless to debug.
 MAX_LISTED_ITEMS = 30
 
 _enabled = False
+
+# Providers whose requests are recorded by the autolog of their SDK.
+_autologged_providers: set[str] = set()
 
 
 # ------------------------------------------------------------------ setup
@@ -54,7 +61,11 @@ def enable_tracing():
 
     global _enabled
 
-    if not config.TRACING_ENABLED or find_spec("mlflow") is None:
+    if not config.TRACING_ENABLED:
+        logger.info("Tracing is off (TRACING_ENABLED is False).")
+        return
+    if find_spec("mlflow") is None:
+        logger.info("Tracing is off (mlflow is not installed).")
         return
 
     try:
@@ -74,8 +85,71 @@ def enable_tracing():
 
         mlflow.set_experiment(config.MLFLOW_EXPERIMENT)
         _enabled = True
+        _enable_provider_autologs()
+        logger.info(
+            "Tracing is on: experiment %r, tracking %s, SDK autolog for %s.",
+            config.MLFLOW_EXPERIMENT,
+            mlflow.get_tracking_uri(),
+            sorted(_autologged_providers) or "no provider",
+        )
     except Exception:
         logger.warning("MLflow tracing could not be enabled.", exc_info=True)
+
+
+def provider_autologged(provider: str) -> bool:
+    """Whether the real requests to this provider are recorded as spans by the SDK autolog."""
+
+    return _enabled and provider in _autologged_providers
+
+
+def _enable_provider_autologs() -> None:
+    """The requests of the provider SDKs, one span each, with the full prompt and answer.
+    """
+
+    try:
+        import mlflow.groq
+
+        mlflow.groq.autolog()
+        _autologged_providers.add("groq")
+    except Exception:
+        logger.warning("The autolog of the Groq SDK could not be enabled.", exc_info=True)
+
+    try:
+        import mlflow.gemini
+
+        mlflow.gemini.autolog()
+        _autologged_providers.add("gemini")
+    except Exception:
+        logger.warning("The autolog of the Gemini SDK could not be enabled.", exc_info=True)
+        return
+
+    _remove_duplicate_gemini_spans()
+
+
+def _remove_duplicate_gemini_spans() -> None:
+    """One span for each Gemini request, not two.
+
+    MLflow records Models.generate_content and, inside it, Models._generate_content. It does so
+    because generate_content may call _generate_content again and again (automatic function
+    calling). This application has no tools, so the inner span is an exact copy of the outer one.
+    The original _generate_content is put back; generate_content stays recorded.
+    """
+
+    try:
+        from google.genai.models import AsyncModels, Models
+        from mlflow.utils import gorilla
+
+        for cls in (Models, AsyncModels):
+            original = gorilla.get_original_attribute(
+                cls, "_generate_content", bypass_descriptor_protocol=True
+            )
+            cls._generate_content = original
+            
+    except Exception:
+        logger.warning(
+            "The duplicate Gemini spans could not be removed: each request shows twice.",
+            exc_info=True,
+        )
 
 
 # ------------------------------------------------------------------ spans
@@ -109,21 +183,21 @@ class Span:
         except Exception:
             logger.debug("Trace event skipped.", exc_info=True)
 
-    def llm_call(self, provider: str, model_id: str) -> None:
-        """Marks the span as a model call, so MLflow shows the model and its cost."""
-
-        self.attributes(**{"mlflow.llm.model": model_id, "mlflow.llm.provider": provider})
-
     def tokens(self, input_tokens: int | None, output_tokens: int | None) -> None:
+        """The tokens of all the attempts of a call, as plain attributes.
+
+        They are not MLflow's token usage: that one is on the span of each request (written by the
+        SDK autolog), and MLflow adds them up for the trace. Writing it here too would count the
+        tokens twice.
+        """
+
         if input_tokens is None and output_tokens is None:
             return
-        self.attributes(**{
-            "mlflow.chat.tokenUsage": {
-                "input_tokens": input_tokens or 0,
-                "output_tokens": output_tokens or 0,
-                "total_tokens": (input_tokens or 0) + (output_tokens or 0),
-            }
-        })
+        self.attributes(
+            tokens_input=input_tokens or 0,
+            tokens_output=output_tokens or 0,
+            tokens_total=(input_tokens or 0) + (output_tokens or 0),
+        )
 
     def _call(self, method: str, *args: Any) -> None:
         if self._live is None:
@@ -140,7 +214,7 @@ _NO_SPAN = Span()
 @contextmanager
 def span(
     name: str, *, kind: str = "CHAIN", inputs: Any = None, **attributes: Any
-) -> Iterator[Span]:
+) -> Generator[Span]:
     """A step of the trace. kind: CHAIN (default), LLM, PARSER, TOOL..., see mlflow's SpanType.
 
     A failure inside is recorded in the span (red in the interface) and raised again.
@@ -206,13 +280,19 @@ class TraceRun:
     copied context, entered again at every step, and every span finds the root as its parent.
     """
 
-    def __init__(self, name: str, inputs: Any):
+    def __init__(self, name: str, inputs: Any, run_id: str = ""):
         self._context = contextvars.copy_context()
         self._manager: Any = None
         self._live: Any = None
         self.root = _NO_SPAN
+        self.run_id = run_id
+
+        # Every log line written inside this context carries the id (see logging_setup).
+        self._context.run(run_id_var.set, run_id)
+
         if _enabled:
             self._context.run(self._open, name, inputs)
+            self.root.attributes(run_id=run_id)
 
     def _open(self, name: str, inputs: Any) -> None:
         try:
@@ -234,10 +314,7 @@ class TraceRun:
         trace is never left "in progress".
         """
 
-        if self._manager is None:
-            yield from items
-            return
-
+        # Also without a trace: the context carries the run id of the log lines.
         iterator = iter(items)
         while True:
             try:
@@ -245,6 +322,18 @@ class TraceRun:
             except StopIteration:
                 return
             yield item
+
+    def log(
+        self,
+        log: logging.Logger,
+        level: int,
+        message: str,
+        *args: Any,
+        exc_info: BaseException | None = None,
+    ) -> None:
+        """A log line with the id of this run, from any thread or generator frame."""
+
+        self._context.run(lambda: log.log(level, message, *args, exc_info=exc_info))
 
     def close(self, failure: BaseException | None = None) -> None:
         """Ends the root span. Safe to call again. Pass the exception that ended the run, if any."""
@@ -314,7 +403,7 @@ class TraceRun:
                 import mlflow
 
                 mlflow.update_current_trace(
-                    tags={key: str(value) for key, value in tags.items()},
+                    tags={key: str(value) for key, value in {**tags, "run_id": self.run_id}.items()},
                     request_preview=request_preview,
                     response_preview=response_preview,
                 )
@@ -367,13 +456,13 @@ def _text(content: Any) -> str:
 
 
 def _clean(value: Any) -> Any:
-    """Plain values only (the traces are JSON), with long texts cut."""
+    """Plain values only (the traces are JSON). Texts are kept whole."""
 
     match value:
         case None | bool() | int() | float():
             return value
         case str():
-            return value if len(value) <= MAX_TEXT_CHARS else value[:MAX_TEXT_CHARS] + "… (cut)"
+            return value
         case dict():
             return {str(key): _clean(item) for key, item in value.items()}
         case list() | tuple() | set() | frozenset():

@@ -1,4 +1,5 @@
 import json
+import logging
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -7,6 +8,8 @@ from typing import Any
 from src.file_processing import FileInformation
 from src.paths import APP_DATA_DIR
 from src.pathways import Pathway, SignificanceSource, StoredPathway
+
+logger = logging.getLogger(__name__)
 
 DB_PATH = APP_DATA_DIR / "genpath_explorer.sqlite3"
 
@@ -178,7 +181,12 @@ CREATE_EXPLANATIONS_SQL = """
 class Database:
     def __init__(self, path: Path | None = None):
         self.path = path or DB_PATH
-        self.initialize()
+        try:
+            self.initialize()
+        except Exception:
+            # A locked, corrupt or read-only database. The application cannot run without it.
+            logger.critical("The database %s could not be opened or upgraded.", self.path, exc_info=True)
+            raise
 
     @contextmanager
     def connection(self):
@@ -189,8 +197,11 @@ class Database:
         try:
             yield conn
             conn.commit()
-        except Exception:
+        except Exception as exc:
             conn.rollback()
+            if isinstance(exc, sqlite3.Error):
+                # No traceback: whoever handles the exception logs it.
+                logger.warning("SQLite error, changes rolled back: %r (%s)", exc, self.path)
             raise
         finally:
             conn.close()
@@ -198,6 +209,7 @@ class Database:
     @staticmethod
     def _run_step(conn: sqlite3.Connection, sql: str, version: int):
         """One migration step. The SQL and the new version are saved together or not at all."""
+        logger.info("Upgrading the database to schema version %d.", version)
         conn.executescript(f"BEGIN;{sql}PRAGMA user_version = {version};COMMIT;")
 
     def initialize(self):
@@ -205,6 +217,10 @@ class Database:
 
         with self.connection() as conn:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
+            logger.info(
+                "Database %s: schema version %d, latest is %d.",
+                self.path, version, SCHEMA_VERSION,
+            )
 
             if version < 1:
                 # (keep your existing comment here)
@@ -273,12 +289,18 @@ class Database:
                 (dataset_id,)
             )
 
-            return cursor.rowcount > 0
+            deleted = cursor.rowcount > 0
+
+        logger.info("Delete dataset %s: %s.", dataset_id, "done" if deleted else "not found")
+        return deleted
 
     def delete_datasets(self) -> int:
         with self.connection() as conn:
             cursor = conn.execute("DELETE FROM datasets")
-            return cursor.rowcount
+            count = cursor.rowcount
+
+        logger.info("Deleted all datasets (%d).", count)
+        return count
 
     # ------------------------------------------------------------------- all
 
@@ -292,6 +314,8 @@ class Database:
             conn.execute("DELETE FROM datasets")
             conn.execute("DELETE FROM preferences")
             conn.execute("DELETE FROM seeded_folders")
+
+        logger.warning("All data was cleared from the database.")
 
     # ------------------------------------------------------------------- files
 
