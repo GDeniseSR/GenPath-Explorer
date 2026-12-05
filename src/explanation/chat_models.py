@@ -34,7 +34,7 @@ from src.api.models.explanation_models import ModelChoice, ModelErrorKind, Provi
 from src.explanation import config
 from src.explanation.cancellation import ExplanationCancelledError
 from src.explanation.llm_providers import AllowedProvider, get_api_key
-from src.explanation.tracing import Span, messages_for_trace, span
+from src.explanation.tracing import Span, messages_for_trace, provider_autologged, span
 
 logger = logging.getLogger(__name__)
 
@@ -185,31 +185,59 @@ def ask_model[SchemaType: BaseModel](
     With `parse`, the text goes through it and its result is returned. If it raises
     InvalidOutputError the answer is an "invalid_output", like a truncated one.
     run_name is the name of the call in the traces: one span for the whole call, with its
-    retries as events. Raises OutOfTimeError, ModelCallError or ExplanationCancelledError.
+    retries as events. Each real request is a child span (written by the autolog of the provider
+    SDK), with the full prompt and the full answer. Every attempt is also in the log.
+    Raises OutOfTimeError, ModelCallError or ExplanationCancelledError.
     """
+
+    model_name = f"{choice.provider}/{choice.model_id}"
+    inputs: dict[str, Any] = {"model": model_name, "message_count": len(messages)}
+    if not provider_autologged(choice.provider):
+        # Nothing else records the prompt, so it goes in this span.
+        inputs["messages"] = messages_for_trace(messages)
 
     with span(
         run_name,
-        kind="LLM",
-        inputs={"messages": messages_for_trace(messages)},
+        inputs=inputs,
+        provider=choice.provider,
+        model=choice.model_id,
         structured=schema is not None,
         timeout_seconds=timeout_seconds,
         seconds_left=round(deadline - time.monotonic(), 1),
         max_output_tokens=max_output_tokens,
     ) as trace:
-        trace.llm_call(choice.provider, choice.model_id)
         usage: dict[str, Any] = {"input": 0, "output": 0, "attempts": 0, "failures": []}
+        started = time.monotonic()
         try:
             result = _ask_model_with_retries(
                 choice, messages, schema, parse, create_model, timeout_seconds, deadline,
-                max_output_tokens, cancelled, trace, usage,
+                max_output_tokens, cancelled, trace, usage, run_name,
             )
         except ModelCallError as error:
             error.failures = usage["failures"]
+            logger.warning(
+                "Call '%s' to %s gave up after %d attempt(s), %.1f s: %s.",
+                run_name, model_name, usage["attempts"], time.monotonic() - started, error.kind,
+            )
+            raise
+        except OutOfTimeError:
+            logger.warning(
+                "Call '%s' to %s ran out of time after %d attempt(s), %.1f s.",
+                run_name, model_name, usage["attempts"], time.monotonic() - started,
+            )
+            raise
+        except ExplanationCancelledError:
+            logger.info("Call '%s' to %s cancelled after %d attempt(s).", run_name, model_name, usage["attempts"])
             raise
         finally:
             trace.attributes(attempts=usage["attempts"])
             trace.tokens(usage["input"], usage["output"])
+
+        logger.info(
+            "Call '%s' to %s done: %d attempt(s), %.1f s, %d tokens in, %d out.",
+            run_name, model_name, usage["attempts"], time.monotonic() - started,
+            usage["input"], usage["output"],
+        )
         trace.outputs(result)
         return result
 
@@ -226,7 +254,9 @@ def _ask_model_with_retries(
     cancelled: threading.Event | None,
     trace: Span,
     usage: dict[str, Any],
+    run_name: str,
 ) -> Any:
+    model_name = f"{choice.provider}/{choice.model_id}"
     output_tokens = max_output_tokens
     transient_retries = 0
     invalid_retries = 0
@@ -251,21 +281,41 @@ def _ask_model_with_retries(
         last_error: Exception | None = None
         usage["attempts"] += 1
         attempt = usage["attempts"]
+        attempt_timeout = min(timeout_seconds, seconds_left)
+        label = f"'{run_name}' attempt {attempt} to {model_name}"
 
+        logger.info(
+            "Call %s: %d messages, %d prompt characters, timeout %.0f s, up to %d output tokens, "
+            "%.0f s left.",
+            label, len(messages), sum(len(_text(m.content)) for m in messages),
+            attempt_timeout, output_tokens, seconds_left,
+        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug("Prompt of %s:\n%s", label, _messages_for_log(messages))
+
+        attempt_started = time.monotonic()
         try:
             reply = runnable.invoke(messages)
         except Exception as error:
+            elapsed = time.monotonic() - attempt_started
             kind = classify_error(error)
-            if kind is None:  # A bug, not a problem of the provider.
+            if kind is None:
+                # A bug, not a problem of the provider: nothing above handles it, so it is logged here.
+                logger.exception(
+                    "Call %s failed after %.1f s with an unexpected error.", label, elapsed
+                )
                 raise
             details = describe_exception(error)
             usage["failures"].append({"attempt": attempt, "kind": kind, **details})
             trace.event("attempt_failed", attempt=attempt, kind=kind, **details)
+            logger.warning(
+                "Call %s failed after %.1f s: %s. %s", label, elapsed, kind, _details_for_log(details)
+            )
             if kind == "timeout":
                 raise OutOfTimeError from error
             last_error = error
-            logger.warning("Call to %s failed: %s", choice.model_id, error)
         else:
+            elapsed = time.monotonic() - attempt_started
             if schema is not None:
                 raw, parsed = reply["raw"], reply["parsed"]
             else:
@@ -274,6 +324,12 @@ def _ask_model_with_retries(
             _add_usage(usage, raw)
             finish_reason = raw.response_metadata.get("finish_reason")
             trace.attributes(finish_reason=finish_reason)
+            logger.info(
+                "Call %s answered in %.1f s: finish reason %s, %s, %d characters.",
+                label, elapsed, finish_reason, _usage_for_log(raw), len(raw.text or ""),
+            )
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug("Answer of %s:\n%s", label, raw.text)
 
             # A truncated answer can still be parsed, with its text cut off.
             if parsed and not _is_truncated(raw):
@@ -285,7 +341,7 @@ def _ask_model_with_retries(
                     usage["failures"].append({"attempt": attempt, "kind": "invalid_output", "error": str(error)})
                     trace.event("attempt_failed", attempt=attempt, kind="invalid_output",
                                 error=f"Unusable answer: {error}", answer=raw.text)
-                    logger.warning("Unusable answer of %s: %s", choice.model_id, error)
+                    logger.warning("Call %s gave an unusable answer: %s", label, error)
             else:
                 reason = "Truncated answer" if parsed else "Empty or unparsable answer"
                 parsing_error = reply.get("parsing_error") if schema is not None else None
@@ -297,7 +353,10 @@ def _ask_model_with_retries(
                     "attempt_failed", attempt=attempt, kind="invalid_output", error=reason,
                     finish_reason=finish_reason, parsing_error=parsing_error, answer=raw.text,
                 )
-                logger.warning("Invalid or truncated answer of %s", choice.model_id)
+                logger.warning(
+                    "Call %s gave an unusable answer: %s (finish reason %s, parsing error %s).",
+                    label, reason.lower(), finish_reason, parsing_error,
+                )
             kind = "invalid_output"
 
         if kind not in RETRYABLE_ERRORS:
@@ -331,10 +390,18 @@ def _ask_model_with_retries(
             deadline - time.monotonic() - wait_seconds < config.MIN_CALL_SECONDS
         ):
             trace.event("gave_up", kind=kind, reason="no time left for another attempt")
+            logger.warning(
+                "Call '%s' to %s: no time left for another attempt (would wait %.1f s).",
+                run_name, model_name, wait_seconds,
+            )
             raise ModelCallError(kind, choice)
 
         trace.event(
             "retry", kind=kind, wait_seconds=round(wait_seconds, 1), next_max_output_tokens=output_tokens
+        )
+        logger.info(
+            "Call '%s' to %s: retrying after %s in %.1f s, with up to %d output tokens.",
+            run_name, model_name, kind, wait_seconds, output_tokens,
         )
         _wait_or_cancel(wait_seconds, cancelled)
 
@@ -356,6 +423,35 @@ def describe_exception(error: BaseException) -> dict[str, Any]:
         ),
     }
     return {key: value for key, value in details.items() if value is not None}
+
+
+def _text(content: Any) -> str:
+    return content if isinstance(content, str) else str(content)
+
+
+def _messages_for_log(messages: list[BaseMessage]) -> str:
+    return "\n".join(f"[{message.type}] {_text(message.content)}" for message in messages)
+
+
+def _details_for_log(details: dict[str, Any]) -> str:
+    """The facts of a failed request that matter when reading a log, on one line."""
+
+    parts = [
+        f"{name}={details[name]}"
+        for name in ("error_type", "status_code", "retry_after", "request_id")
+        if name in details
+    ]
+    parts.append(f"message: {str(details.get('error', ''))[:500]}")
+    if details.get("body"):
+        parts.append(f"body: {str(details['body'])[:500]}")
+    return ", ".join(parts)
+
+
+def _usage_for_log(raw: BaseMessage) -> str:
+    metadata = getattr(raw, "usage_metadata", None) or {}
+    text = f"{metadata.get('input_tokens', '?')} tokens in, {metadata.get('output_tokens', '?')} out"
+    reasoning = (metadata.get("output_token_details") or {}).get("reasoning")
+    return f"{text} ({reasoning} of reasoning)" if reasoning else text
 
 
 def _add_usage(usage: dict[str, Any], raw: BaseMessage) -> None:

@@ -193,3 +193,11 @@ class GeneAppearancesResponse(BaseModel):
     cell_type_count: int
     pathway_count: int
     appearances: list[GeneDetailAppearanceOut]
+
+
+class PrettifyPathwaysRequest(BaseModel):
+    pathway_ids: list[str]
+
+
+class PrettifyPathwaysResponse(BaseModel):
+    names: dict[str, str] # map from original pathway id to prettified version

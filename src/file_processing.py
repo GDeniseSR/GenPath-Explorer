@@ -1,5 +1,6 @@
 import math
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
@@ -14,6 +15,72 @@ DEFAULT_COLLECTION = "Colección 1"
 
 # Which column is used as the significance value, from most to least preferred.
 SIGNIFICANCE_PRIORITY = ("padj", "qvalue", "pvalue")
+
+
+COLUMN_ALIASES = {
+    "pathway_id": [
+        "description", "descripcion", "pathway", "pathwayname", "term",
+        "geneset", "setname", "name", "id",
+        # clusterProfiler / TERM2GENE / MSigDB variants
+        "termid", "pathwayid", "genesetid", "gsname", "termname",
+        "goid", "goterm", "keggid",
+    ],
+    "es": [
+        "enrichmentscore", "es", "rawes",
+    ],
+    "nes": [
+        "nes", "normalizedenrichmentscore", "normes", "normalizedes",
+    ],
+    "padj": [
+        "padjust", "padj", "padjusted", "fdr", "fdrqval", "adjpval",
+        "pvaladj", "adjustedpvalue", "adjustedpval", "pvalueadjusted",
+        "qvaluefdr", "pajustado",
+    ],
+    "pvalue": [
+        "pvalue", "pvalues", "pval", "p", "nompval", "nominalpvalue",
+        "rawpval", "rawpvalue",
+    ],
+    "qvalue": [
+        "qvalue", "qvalues", "qval", "qvals",  # "qvalues" plural appears in older clusterProfiler/DOSE
+    ],
+    "size": [
+        "setsize", "size", "genesetsize",
+        "ngenes", "count",  # "Count" appears in clusterProfiler ORA / post-processed tables
+    ],
+    "genes": [
+        "coreenrichment", "coreenrichmentgenes",
+        "leadingedgegenes", "leadingedge",
+        "coregenes", "geneid", "geneids",   # "geneID" is used by clusterProfiler ORA (enrichGO/enrichKEGG)
+        "genes", "leadgenes",
+    ],
+    "rank": [
+        "rank", "rankatmax", "peakrank",
+    ],
+}
+
+
+CELL_TYPE_STOPWORDS = (
+    # Analysis / enrichment methods
+    "gsea", "fgsea", "ora", "clusterprofiler",
+    "enrichment", "enriquecimiento", "pathway", "pathways",
+    "analysis", "analisis", "análisis",
+    # Gene set databases
+    "hallmark", "hallmarks", "kegg", "reactome", "go",
+    "gobp", "gomf", "gocc", "msigdb", "wikipathways", "biocarta",
+    # File / table descriptors (EN & ES)
+    "results", "result", "resultados", "resultado",
+    "table", "tables", "tabla", "tablas",
+    "summary", "resumen", "output", "export", "report", "informe",
+    "full", "complete", "completa", "completo",
+    "filtered", "filtrado", "filtrada",
+    "sig", "significant", "significativo", "significativos", "significativas",
+)
+
+_STOPWORDS_RE = re.compile(
+    rf"\b(?:{'|'.join(map(re.escape, CELL_TYPE_STOPWORDS))})\b",
+    flags=re.IGNORECASE,
+)
+
 
 FileStatus = Literal["ok", "warning", "error"]
 
@@ -112,27 +179,10 @@ def raw_rows_to_table(headers: list[str], raw_rows: list[list[str]]) -> pd.DataF
     return pd.DataFrame(raw_rows, columns=headers)
 
 
-COLUMN_ALIASES = {
-    "pathway_id": [
-        "description", "descripcion", "pathway", "pathwayname", "term",
-        "geneset", "setname", "name", "id"
-    ],
-    "es": ["enrichmentscore", "es"],
-    "nes": ["nes", "normalizedenrichmentscore"],
-    "padj": [
-        "padjust", "padj", "fdr", "fdrqval", "adjpval",
-        "adjustedpvalue", "pvalueadjusted", "qvaluefdr"
-    ],
-    "pvalue": ["pvalue", "pval", "p", "nompval", "nominalpvalue"],
-    "qvalue": ["qvalue", "qval"],
-    "size": ["setsize", "size", "genesetsize"],
-    "genes": ["coreenrichment", "leadingedgegenes", "coregenes", "genes"],
-    "rank": ["rank"],
-}
-
-
 def normalize_column(name: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+    text = unicodedata.normalize("NFKD", str(name))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
 def detect_columns(headers: list[str]) -> ColumnMapping:
@@ -207,14 +257,7 @@ def detect_cell_type(file_name: str) -> str:
     stem = Path(file_name).stem
 
     name = re.sub(r"[_-]+", " ", stem)
-
-    name = re.sub(
-        r"\b(gsea|hallmark|hallmarks|results|resultados|table|tabla|kegg|reactome|go|completa|full)\b",
-        " ",
-        name,
-        flags=re.IGNORECASE
-    )
-
+    name = _STOPWORDS_RE.sub(" ", name)
     name = re.sub(r"\s+", " ", name).strip()
 
     if not name:

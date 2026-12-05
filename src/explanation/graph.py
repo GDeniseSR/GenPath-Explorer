@@ -37,7 +37,6 @@ from src.explanation.corrections import (
 from src.explanation.dependencies import ExplanationDependencies, NodeRuntime
 from src.explanation.facts import Facts
 from src.explanation.generation import GenerationOutput, Writer
-from src.explanation.pathway_names import prettify_pathways
 from src.explanation.prompts import judge_messages
 from src.explanation.schemas import JudgeReport
 from src.explanation.sections import (
@@ -48,6 +47,7 @@ from src.explanation.sections import (
 )
 from src.explanation.tags import KnownNames, TagReport, display_tags, normalize_tags
 from src.explanation.tracing import Span, current_span, errors_for_trace, span
+from src.pathway_names import prettify_pathways
 
 # Problems of the judge that the user must know about. The others only turn the judge off.
 REPORTED_JUDGE_ERRORS = ("rate_limit", "auth", "bad_request", "too_large")

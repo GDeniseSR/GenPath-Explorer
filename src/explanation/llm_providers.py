@@ -1,5 +1,6 @@
 
 import json
+import logging
 import re
 from typing import Literal, get_args
 from urllib.error import HTTPError, URLError
@@ -12,6 +13,8 @@ from fastapi import HTTPException
 from pydantic import SecretStr
 
 from src.config import APP_SERVICE
+
+logger = logging.getLogger(__name__)
 
 AllowedProvider = Literal["gemini", "groq"]
 ALLOWED_PROVIDERS = get_args(AllowedProvider)
@@ -68,6 +71,7 @@ def is_api_key_set(provider: AllowedProvider) -> bool:
         api_key = keyring.get_password(APP_SERVICE, provider)
     except keyring.errors.NoKeyringError:
         # No secure keyring backend available on this system
+        logger.warning("Cannot check the %s API key: there is no keyring backend.", provider)
         return False
 
     return bool(api_key and api_key.strip())
@@ -79,13 +83,16 @@ def get_api_key(provider: AllowedProvider) -> SecretStr:
 
     try:
         api_key = keyring.get_password(APP_SERVICE, provider)
+
     except keyring.errors.NoKeyringError as exc:
+        logger.exception("Cannot read the %s API key: there is no keyring backend.", provider)
         raise HTTPException(
             status_code=500,
             detail="No secure OS keyring backend available on this system.",
         ) from exc
 
     if not api_key or not api_key.strip():
+        logger.warning("The %s API key is not configured.", provider)
         raise HTTPException(
             status_code=400,
             detail=f"{provider} API key is not configured",
@@ -204,6 +211,7 @@ def get_models(
         return cache[provider]
 
     api_key = get_api_key(provider)
+    logger.info("Fetching the %s model list (refresh=%s).", provider, refresh)
 
     try:
         match provider:
@@ -214,6 +222,10 @@ def get_models(
                 models = get_groq_models(api_key)
 
     except HTTPError as exc:
+        logger.warning(
+            "The %s model list request failed: HTTP %s %s. %s",
+            provider, exc.code, exc.reason, _error_body(exc),
+        )
         if exc.code in (400, 401, 403):
             raise HTTPException(
                 status_code=400, detail=f"{provider} rejected the API key."
@@ -223,12 +235,28 @@ def get_models(
         ) from exc
 
     except (URLError, TimeoutError, OSError) as exc:
+        # The reason says what happened: DNS, proxy, timeout, or an SSL certificate error.
+        logger.warning(
+            "The %s model list request could not reach the provider: %r",
+            provider, getattr(exc, "reason", exc), exc_info=True,
+        )
         raise HTTPException(status_code=502, detail="Could not contact provider API") from exc
 
     except (ValueError, KeyError) as exc:  # bad JSON or unexpected shape
+        logger.warning("The %s model list has an unexpected shape: %r", provider, exc, exc_info=True)
         raise HTTPException(
             status_code=502, detail="Unexpected response from provider API"
         ) from exc
 
+    logger.info("The %s model list has %d models.", provider, len(models))
     cache[provider] = models
     return models
+
+
+def _error_body(error: HTTPError) -> str:
+    """The start of what the provider said, for the log. Never raises."""
+
+    try:
+        return error.read(500).decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return ""

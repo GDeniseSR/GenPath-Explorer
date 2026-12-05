@@ -7,8 +7,8 @@ see the raw ids (HALLMARK_IL6_JAK_STAT3_SIGNALING), which are the names in the f
 import re
 from collections.abc import Iterable
 
-DATABASE_PREFIXES = "HALLMARK|KEGG|REACTOME|GOBP|GOCC|GOMF|WP|BIOCARTA|PID"
-DATABASE_PREFIX_PATTERN = re.compile(rf"^(?:{DATABASE_PREFIXES})_")
+COLLECTION_PREFIXES = "HALLMARK|KEGG|REACTOME|GOBP|GOCC|GOMF|WP|BIOCARTA|PID"
+COLLECTION_PREFIX_PATTERN = re.compile(rf"^(?:{COLLECTION_PREFIXES})_")
 
 # Keep in sync with TOK in the frontend.
 TOKENS = {
@@ -22,7 +22,7 @@ TOKENS = {
 def pretty_pathway(pathway_id: str) -> str:
     """HALLMARK_INTERFERON_ALPHA_RESPONSE -> "Interferon alpha response"."""
 
-    words = DATABASE_PREFIX_PATTERN.sub("", str(pathway_id)).lower().split("_")
+    words = COLLECTION_PREFIX_PATTERN.sub("", str(pathway_id)).lower().split("_")
 
     return " ".join(
         TOKENS.get(word) or (word[:1].upper() + word[1:] if position == 0 else word)

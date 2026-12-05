@@ -1,5 +1,5 @@
-import contextlib
 import json
+import logging
 import sys
 import threading
 import time
@@ -8,6 +8,8 @@ import webview
 
 from src.config import APP_NAME, HOST, PORT, URL
 from src.paths import APP_DATA_DIR, SPLASH_HTML_PATH
+
+logger = logging.getLogger(__name__)
 
 # Must match the number of show_stage calls in Launcher.boot (and the loading page).
 TOTAL_STAGES = 5
@@ -23,6 +25,7 @@ class Launcher:
     def __init__(self):
         self.server = None
         self.server_thread = None
+        logger.info("Creating the loading window.")
         self.loading_window = webview.create_window(
             "GenPath Explorer",
             html=SPLASH_HTML_PATH.read_text(encoding="utf-8"),
@@ -37,11 +40,13 @@ class Launcher:
 
     def run(self):
         try:
+            logger.info("Starting the window system.")
             webview.start(
                 self.boot,
                 private_mode=False,
                 storage_path=str(APP_DATA_DIR / "pywebview"),
             )
+            logger.info("The window system has stopped.")
         finally:
             self.stop_server()
 
@@ -71,8 +76,9 @@ class Launcher:
                 wv.BeginInvoke(Action(apply))
             else:
                 apply()
-        except Exception as exc:  # noqa: BLE001
-            print(f"Could not configure webview: {exc!r}") # TODO: add logger
+        
+        except Exception as exc:
+            logger.warning("Could not configure webview: %r", exc, exc_info=True)
 
 
     def boot(self):
@@ -89,10 +95,13 @@ class Launcher:
             from src.paths import get_sample_dirs
             from src.samples import seed_sample_folders
 
+            logger.info("Libraries loaded (%.1f s).", time.monotonic() - started)
+
             self.show_stage(2, "Preparando la base de datos")
             database = Database()
             seed_sample_folders(database, get_sample_dirs())
             enable_tracing()
+            logger.info("Database ready (%.1f s).", time.monotonic() - started)
 
             self.show_stage(3, "Cargando anotaciones de genes")
             context = AppContext(database, GeneAnnotations())
@@ -104,6 +113,7 @@ class Launcher:
             self.show_stage(5, "Listo")
             time.sleep(max(0.0, 1.2 - (time.monotonic() - started)))
 
+            logger.info("Ready (%.1f s). Opening the main window at %s.", time.monotonic() - started, URL)
             webview.settings["ALLOW_DOWNLOADS"] = True
 
             main_window = webview.create_window(
@@ -114,44 +124,61 @@ class Launcher:
                 text_select=True,
                 zoomable=True,
             )
+            main_window.events.closed += lambda: logger.info("The main window was closed.")
             if sys.platform == "win32":
                 main_window.events.loaded += lambda: self.configure_webview(main_window)
-            
+
             self.loading_window.destroy()
-        
-        except Exception as exc:  # noqa: BLE001
-            print(f"Error al arrancar: {exc!r}")
+
+        except Exception as exc:
+            # The traceback is the reason for this log: the window only shows the message.
+            logger.critical("The application could not start: %r", exc, exc_info=True)
             self.evaluate_js(f"showError({json.dumps(str(exc))})")
 
     def start_server(self, app):
         import uvicorn
 
-        # A windowed build has no console, and the default logging of uvicorn needs one.
-        options = {} if sys.stderr else {"log_config": None}
-        self.server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, **options))
-        self.server_thread = threading.Thread(target=self.server.run, daemon=True)
+        # The default logging of uvicorn needs a console, and a windowed build has none.
+        # Without its own config, its loggers go to the handlers of logging_setup.
+        self.server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, log_config=None))
+        self.server_thread = threading.Thread(
+            target=self.server.run, name="uvicorn", daemon=True
+        )
+        logger.info("Starting the server at %s:%s.", HOST, PORT)
         self.server_thread.start()
 
         deadline = time.monotonic() + 10
         while not self.server.started:
             if not self.server_thread.is_alive():
+                # The reason (for example a port in use) was logged by uvicorn just before.
+                logger.error("The server thread ended before the server started.")
                 raise RuntimeError(
                     "El servidor interno no ha arrancado. "
                     "Puede que la aplicacion ya este abierta."
                 )
             if time.monotonic() >= deadline:
+                logger.error("The server did not start in 10 seconds.")
                 self.server.should_exit = True
                 raise TimeoutError("El servidor interno ha tardado demasiado en arrancar.")
             time.sleep(0.05)
 
+        logger.info("The server is running.")
+
     def stop_server(self):
         if self.server is not None:
+            logger.info("Stopping the server.")
             self.server.should_exit = True
             self.server_thread.join(timeout=5)
+            if self.server_thread.is_alive():
+                logger.warning("The server did not stop in 5 seconds.")
+            else:
+                logger.info("The server has stopped.")
 
     def show_stage(self, step, label):
         self.evaluate_js(f"setStage({step},{TOTAL_STAGES},{json.dumps(label)})")
 
     def evaluate_js(self, code):
-        with contextlib.suppress(Exception):
+        try:
             self.loading_window.evaluate_js(code)
+        except Exception as exc:  # noqa: BLE001  The loading window may already be closed.
+            logger.debug("The loading window did not run the script: %r", exc)
