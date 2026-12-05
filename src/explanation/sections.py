@@ -73,8 +73,8 @@ def describe_for_judge(facts: Facts) -> list[str]:
         for line in (
             *_describe_overview(facts),
             *_describe_similarity(facts),
-            *_describe_same_pathways(facts, include_stats=True),
-            *_describe_difference_pathways(facts, include_stats=True),
+            *_describe_same_pathways(facts, include_stats=False),
+            *_describe_difference_pathways(facts, include_stats=False),
             *_describe_common_genes(facts),
             *_describe_recurring_genes(facts),
         )

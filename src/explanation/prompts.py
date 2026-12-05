@@ -22,17 +22,15 @@ GENERATOR_RULES = """\
 Explicas en español los resultados de un análisis GSEA. Usa únicamente los datos recibidos.
 
 1. Escribe los nombres de rutas, genes y tipos celulares IDÉNTICOS a los datos, carácter por carácter, incluso en el resumen. No elimines ningún prefijo ni carácter, no los traduzcas, no los abrevies, no cambies mayúsculas o minúsculas y no inventes nombres. Por ejemplo: HALLMARK_IL6_JAK_STAT3_SIGNALING -> <pw>HALLMARK_IL6_JAK_STAT3_SIGNALING</pw>.
-2. Cada ruta, gen y tipo celular va entre sus etiquetas, igual que en los datos: <pw>HALLMARK_IL6_JAK_STAT3_SIGNALING</pw>, <g>STAT3</g>, <c>CD4 T</c>. Escribe siempre la etiqueta de apertura y la de cierre. Dentro de las etiquetas solo va el nombre, nunca texto adicional ni formato. No uses otras etiquetas.
+2. Envuelve siempre cada ruta, gen y tipo celular con sus etiquetas (<pw>...</pw>, <g>...</g>, <c>...</c>). Por ejemplo: <pw>HALLMARK_IL6_JAK_STAT3_SIGNALING</pw>, <g>STAT3</g>, <c>CD4 T</c>. Incluye siempre la etiqueta de apertura y la de cierre. Dentro de las etiquetas solo va el nombre exacto, sin texto adicional ni formato. No uses otras etiquetas.
 3. Expresa la dirección solo con "enriquecida" o "suprimida".
 4. Copia las cifras tal como aparecen, con coma decimal. No calcules cifras nuevas.
 5. No atribuyas causas, activación, inhibición ni conclusiones biológicas.
-6. Utiliza formato markdown.
-7. No escribas los títulos de las secciones ("Resumen", "Similitudes", "Diferencias", "Genes comunes"): los añade el sistema. Escribe los marcadores de sección sólo si se piden explícitamente. Empieza directamente con el contenido.
-8. Escribe párrafos breves y conectados. Utiliza subtítulos a partir de H3 (###) o H4 (###) cuando sea necesario; nunca uses títulos H1 ni H2. Utiliza listas con guiones solo cuando ayuden a resumir grupos, nunca listas numeradas.
-9. Agrupa las rutas que compartan exactamente el mismo sentido y tipos celulares en lugar de enumerarlas una a una; evita repetir cifras de NES tras cada ruta (inclúyelas solo puntualmente si aportan contexto).
-10. Evita repetir información redundante.
-11. Evitar enumeraciones.
-12. Aunque se pida un párrafo en prosa, puedes utilizar listas y saltos de línea para facilitar su lectura.
+6. Utiliza formato Markdown.
+7. No escribas los títulos principales de las secciones ("Resumen", "Similitudes", "Diferencias", "Genes comunes"): los añade el sistema. Si la tarea pide marcadores de sección, empieza directamente con el primer marcador y no añadas texto previo; si no, empieza directamente con el contenido.
+8. Escribe párrafos breves y conectados. Utiliza subtítulos H3 (###) o H4 (####) cuando ayuden a organizar; nunca uses H1 ni H2. Usa listas con guiones solo cuando la tarea no pida prosa continua y ayuden a resumir grupos; nunca uses listas numeradas.
+9. Agrupa las rutas que compartan exactamente el mismo sentido y tipos celulares en lugar de enumerarlas una a una con sus valores; evita repetir cifras de NES tras cada ruta (inclúyelas solo puntualmente si aportan contexto y la sección no las restringe).
+10. Evita repetir información redundante entre frases o secciones.
 """
 
 CELL_TYPE_EXAMPLE = "CD4 T"  # The cell type of the example in the rules.
@@ -65,58 +63,65 @@ NAMES_REMINDER = (
     "Fíjate especialmente en siempre etiquetar los tipos celulares."
 )
 
+
 # For the answers with several sections: each starts with its marker, alone in a line.
-MARKER_FORMAT = (
-    "Formato de la respuesta: texto plano, no JSON. Cada sección empieza con su marcador, "
-    "solo en una línea, en este orden:\n"
-    + "\n".join(f"{marker(section)}\n<texto de la sección>" for section in MARKED_SECTIONS)
-    + "\nEscribe los cuatro marcadores, cada uno una sola vez y exactamente como aparecen. "
-    "Los marcadores no son títulos: no escribas ningún otro título de sección. "
-    "No escribas nada antes del primer marcador."
-)
+def _marker_format(for_correction: bool = False) -> str:
+    body = "<texto de la sección o vacío si no se reescribe>" if for_correction else "<texto de la sección>"
+    lines = "\n".join(f"{marker(section)}\n{body}" for section in MARKED_SECTIONS)
+    return (
+        "Formato de la respuesta: texto en Markdown, no JSON. Cada sección empieza con su marcador, "
+        "solo en una línea, en este orden exacto:\n"
+        f"{lines}\n"
+        "Escribe los cuatro marcadores, cada uno una sola vez y exactamente como aparecen. "
+        "Los marcadores no son títulos: no escribas ningún otro título principal de sección. "
+        "No escribas nada antes del primer marcador."
+    )
+
 
 SECTION_TASKS: dict[Section, str] = {
     "similarities": (
-        "Escribe el contenido de \"Similitudes\" (sin título). Empieza con una sección breve "
-        "que cite solo las 2-4 parejas de tipos celulares con mayor o menor similitud."
+        "Escribe el contenido de \"Similitudes\" (sin título). Empieza con un párrafo breve "
+        "que cite solo las 2-4 parejas de tipos celulares con mayor o menor similitud. "
         "Presenta a continuación las rutas con el mismo sentido, agrupadas por sentido y cantidad de tipos. "
         "Menciona todas las rutas."
     ),
     "differences": (
-        "Escribe el contenido de \"Diferencias\" (sin título) en prosa con subtítulos H3, sin listar "
-        "las rutas una a una en viñetas: describe las rutas con sentido opuesto o mezclado —agrupando "
-        "las que compartan los mismos tipos enriquecidos y suprimidos— y las rutas específicas "
-        "agrupadas por tipo celular y sentido. Menciona todas las rutas sin repetir sus NES. "
+        "Escribe el contenido de \"Diferencias\" (sin título) en prosa con subtítulos H3: "
+        "describe las rutas con sentido opuesto o mezclado —agrupando las que compartan "
+        "los mismos tipos enriquecidos y suprimidos— y las rutas específicas agrupadas por tipo celular y sentido. "
+        "Menciona todas las rutas y no incluyas cifras de NES."
     ),
     "common_genes": (
         "Escribe el contenido de \"Genes comunes\" (sin el título principal de la sección) "
-        "en prosa, sin listas que enumeren genes o rutas, organizado en dos subsecciones H3: "
+        "en prosa, organizado en dos subsecciones H3: "
         "«### Resumen de rutas y genes comunes» y «### Genes recurrentes» (omite una subsección "
-        "solo si no hay datos para ella). Cada una de 2 o 3 párrafos breves de 2-3 frases separados "
-        "por una línea en blanco. "
+        "solo si no hay datos para ella). Redacta cada una en párrafos breves de 2-3 frases separados "
+        "por una línea en blanco, ajustados al volumen de datos. "
         "En la primera, agrupa las rutas según sus genes compartidos o temática (máx. 3 genes por ruta). "
         "En la segunda, menciona todos los genes recurrentes con su número exacto de rutas y tipos "
-        "celulares (máx. 2 rutas de ejemplo por gen; puedes agrupar los que coincidan en cifras). "
+        "celulares (máx. 2 rutas de ejemplo por gen; agrupa los que coincidan en cifras). "
         "Asigna cada ruta solo a su tipo celular exacto: nunca escribas «ruta A y ruta B en tipo 1 y tipo 2» "
         "si el gen no aparece en ambas rutas en ambos tipos."
     ),
     "summary": (
-        "Escribe el contenido de la sección \"Resumen\" (sin título): 80 a 120 palabras con lo más destacado, coherente con las demás secciones. "
-        "Resalta patrones globales (grupos de tipos de células similares, genes o rutas muy comunes), sin extrapolar conclusiones biológicas o médicas. "
-        "No enumeres todas las rutas. Añade las etiquetas para los genes, rutas y células, y mantén sus nombres en su formato e idioma original, sin parafrasear."
+        "Escribe el contenido de la sección \"Resumen\" (sin título): 80 a 120 palabras con lo más destacado, "
+        "coherente con las demás secciones. Resalta patrones globales (grupos de tipos celulares similares, "
+        "genes o rutas más frecuentes), sin extrapolar conclusiones biológicas o médicas. "
+        "No enumeres todas las rutas."
     ),
 }
 
 JUDGE_RULES = """\
 Revisas una explicación de resultados GSEA comparándola con los datos. Solo los datos son válidos.
+Los datos omiten intencionadamente las cifras de NES (y p-valores), ya que se verifican aparte por código: NO marques como error la presencia, ausencia ni el valor exacto de cifras de NES.
 Busca:
-- groundedness: afirmaciones que los datos no respaldan.
-- consistency: afirmaciones que se contradicen entre sí, o al resto del texto. La redacción es incorrecta o hay artefactos en el texto.
-- completeness: datos relevantes que faltan.
+- groundedness: afirmaciones que los datos no respaldan (ignora los valores numéricos de NES).
+- consistency: afirmaciones que se contradicen entre sí o con el resto del texto; redacción incorrecta o artefactos de formato en el texto.
+- completeness: datos relevantes que faltan (ten en cuenta que el resumen es selectivo, que las cifras de NES son opcionales y no deben repetirse, y que en genes comunes se limitan los ejemplos por gen o ruta).
 Gravedad:
-- critical: invenciones de datos, rutas, células o genes; dirección del enriquecimiento invertida; genes asociados a otra ruta o tipo celular.
-- serious: activación, inhibición, causas o conclusiones no respaldadas; contradicciones. Ambiguedades en la asociación entre genes, rutas y tipos celulares.
-- minor: imprecisiones, repeticiones u omisiones secundarias.
+- critical: invenciones de datos, rutas, células o genes (sin contar cifras de NES); dirección del enriquecimiento invertida; genes asociados a otra ruta o tipo celular.
+- serious: activación, inhibición, causas o conclusiones no respaldadas; contradicciones; ambigüedades en la asociación entre genes, rutas y tipos celulares.
+- minor: imprecisiones, repeticiones, errores de redacción u omisiones secundarias.
 Indica la sección afectada: summary (Resumen), similarities (Similitudes), differences (Diferencias) o common_genes (Genes comunes).
 Indica el fragmento de texto en el que está el error. Debes copiarlo literalmente sin interrupciones ni omisiones, idéntico al texto carácter por carácter. Dejar como nulo si el error es una omisión.
 Si no hay problemas, devuelve una lista vacía."""
@@ -145,7 +150,7 @@ def summary_messages(facts: Facts, written: dict[Section, str]) -> list[BaseMess
     return [
         SystemMessage(generator_rules(facts)),
         HumanMessage(
-            f"{SECTION_TASKS["summary"]}\n\n"
+            f"{SECTION_TASKS['summary']}\n\n"
             f"Datos generales:\n{_join(describe_section(facts, 'summary'))}\n\n"
             f"Secciones ya escritas:\n{other_sections}\n\n{NAMES_REMINDER}"
         ),
@@ -156,20 +161,14 @@ def full_messages(facts: Facts) -> list[BaseMessage]:
     """All four sections in a single prompt (for single_call providers)."""
 
     formatted_data = _all_data(facts)
-
-    tasks = "\n".join([
-        f"- similarities: {SECTION_TASKS['similarities']}",
-        f"- differences: {SECTION_TASKS['differences']}",
-        f"- common_genes: {SECTION_TASKS['common_genes']}",
-        f"- summary: {SECTION_TASKS["summary"]}",
-    ])
+    tasks = "\n".join(f"- {section}: {SECTION_TASKS[section]}" for section in MARKED_SECTIONS)
 
     return [
         SystemMessage(generator_rules(facts)),
         HumanMessage(
             "Genera las cuatro secciones de la explicación.\n\n"
             f"Instrucciones por sección:\n{tasks}\n\n"
-            f"{MARKER_FORMAT}\n\n"
+            f"{_marker_format(for_correction=False)}\n\n"
             f"Datos:\n{formatted_data}\n\n{NAMES_REMINDER}"
         ),
     ]
@@ -219,7 +218,7 @@ def correction_messages(
         _describe_error(error)
         for error in sorted(own_errors, key=lambda error: SEVERITY_ORDER[error.severity])
     )
-    names = ", ".join(sections_to_fix)
+    names = ", ".join(f"{SECTION_TITLES[s]} ({marker(s)})" for s in sections_to_fix)
 
     return [
         SystemMessage(generator_rules(facts)),
@@ -234,7 +233,7 @@ def correction_messages(
             "modificarlo de forma innecesaria.\n"
             "- Al reescribir una sección, escribe solo su contenido, sin título, "
             "mantén lo que ya es correcto y corrige también sus errores menores.\n\n"
-            f"{MARKER_FORMAT}\n\n"
+            f"{_marker_format(for_correction=True)}\n\n"
             f"Datos:\n{data}\n\n"
             f"Explicación actual (cada sección tras su marcador):\n{explanation}\n\n"
             f"Errores:\n{error_lines}\n\n"

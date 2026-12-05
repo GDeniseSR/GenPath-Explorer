@@ -122,7 +122,6 @@ EXCLUDED_MODEL_TERMS = (
 GEMINI_PRIMARY_MODELS = {
     "gemini-flash-latest": "Gemini Flash (Balanceado)",
     "gemini-flash-lite-latest": "Gemini Flash-Lite (Rápido)",
-    "gemini-4-hydrogen": "Gemini 4 Hydrogen (Mejor Gratuíto)",
 }
 
 GROQ_ALLOWED_MODELS = {
