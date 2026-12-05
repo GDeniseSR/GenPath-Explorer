@@ -84,10 +84,11 @@ SECTION_TASKS: dict[Section, str] = {
         "tipo celular y sentido. Menciona todas las rutas."
     ),
     "common_genes": (
-        "Escribe el contenido de la sección \"Genes comunes\" (sin título), de forma breve. Menciona todos los genes recurrentes "
-        "con su número de rutas y tipos celulares; puedes agrupar los que coincidan. No copies las "
-        "listas de los datos: cita como máximo dos rutas por gen recurrente y tres genes por ruta. "
-        "Un gen solo pertenece a las rutas y tipos celulares con los que aparece en los datos."
+        "Escribe el contenido de \"Genes comunes\" (sin título) en 1-2 párrafos breves. "
+        "Resume las rutas principales con genes comunes (máx. 3 genes por ruta) y menciona todos los "
+        "genes recurrentes con su número de rutas y tipos (máx. 2 rutas de ejemplo por gen). "
+        "Asigna cada ruta solo a su tipo celular exacto: nunca escribas «ruta A y ruta B en tipo 1 y tipo 2» "
+        "si el gen no aparece en ambas rutas en ambos tipos."
     ),
     "summary": (
         "Escribe el contenido de la sección \"Resumen\" (sin título): 80 a 120 palabras con lo más destacado, coherente con las demás secciones. "
@@ -100,11 +101,11 @@ Revisas una explicación de resultados GSEA comparándola con los datos. Solo lo
 Las cifras exactas de NES y p-valores ya se validan por código, no marques como errores de groundness o consistency valores numéricos de NES o significancia.
 Busca:
 - groundedness: afirmaciones que los datos no respaldan.
-- consistency: afirmaciones que se contradicen entre sí, o al resto del texto.
+- consistency: afirmaciones que se contradicen entre sí, o al resto del texto. La redacción es incorrecta o hay artefactos en el texto.
 - completeness: datos relevantes que faltan.
 Gravedad:
-- critical: invenciones de datos, rutas, células o genes; dirección del enriquecimiento invertida; genes asociados a otra ruta.
-- serious: activación, inhibición, causas o conclusiones no respaldadas; contradicciones.
+- critical: invenciones de datos, rutas, células o genes; dirección del enriquecimiento invertida; genes asociados a otra ruta o tipo celular.
+- serious: activación, inhibición, causas o conclusiones no respaldadas; contradicciones. Ambiguedades en la asociación entre genes, rutas y tipos celulares.
 - minor: imprecisiones, repeticiones u omisiones secundarias.
 Indica la sección afectada: summary (Resumen), similarities (Similitudes), differences (Diferencias) o common_genes (Genes comunes).
 Indica el fragmento de texto en el que está el error. Debes copiarlo literalmente sin interrupciones ni omisiones, idéntico al texto carácter por carácter. Dejar como nulo si el error es una omisión.
