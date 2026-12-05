@@ -45,8 +45,6 @@ TAG_TOKEN_PATTERN = re.compile(rf"</?(?:{_ALTERNATION})\b[^<>\n]*>")
 ID_SHAPED_PATTERN = re.compile(rf"(?<![\w-])(?:{COLLECTION_PREFIXES})_[A-Z0-9]+(?:_[A-Z0-9]+)*(?![\w-])")
 MAX_LISTED_UNTAGGED = 10
 
-MARKDOWN_FORMAT_PATTERN = re.compile(r"\*\*|__|`|(?<!\w)\*(?!\w)")
-
 # A bare name this short is too likely to be an ordinary letter ("B", "T"): not tagged by code.
 MIN_AUTOTAG_CELL_TYPE_LENGTH = 3
 
@@ -267,64 +265,6 @@ def normalize_tags(known: KnownNames, text: str, report: TagReport) -> str:
 
     parts.append(_fix_untagged(known, text[position:], report))
     return "".join(parts)
-
-
-# ------------------------------------------------------------------ excerpts
-
-def _flatten(text: str) -> tuple[str, list[int]]:
-    """The text without tags and markdown marks, with the whitespace collapsed.
-
-    Also the position in the original text of each character of the result.
-    """
-
-    skipped = [False] * len(text)
-    for pattern in (TAG_TOKEN_PATTERN, MARKDOWN_FORMAT_PATTERN):
-        for match in pattern.finditer(text):
-            skipped[match.start():match.end()] = [True] * (match.end() - match.start())
-
-    chars: list[str] = []
-    positions: list[int] = []
-    for index, char in enumerate(text):
-        if skipped[index]:
-            continue
-        if char.isspace():
-            if not chars or chars[-1] == " ":
-                continue
-            char = " "
-        chars.append(char)
-        positions.append(index)
-
-    return "".join(chars), positions
-
-
-def locate_excerpt(text: str, excerpt: str) -> str | None:
-    """The part of the tagged text that the excerpt quotes, tags included. None if it is not there.
-
-    The judge reads the text without tags and quotes it that way, so the excerpt is found
-    ignoring tags and markdown, and returned as it is in the text. The interface can then
-    find it in the final text. A tag that the excerpt cuts in half comes whole.
-    """
-
-    haystack, positions = _flatten(text)
-    needle = _flatten(excerpt)[0].strip()
-    if not needle:
-        return None
-
-    start = haystack.find(needle)
-    if start < 0:
-        return None
-
-    first = positions[start]
-    last = positions[start + len(needle) - 1] + 1
-
-    # An edge inside a tag (the excerpt starts or ends in the name) takes the whole tag.
-    for match in TAG_PATTERN.finditer(text):
-        if match.start() < first < match.end():
-            first = match.start()
-        if match.start() < last < match.end():
-            last = match.end()
-
-    return text[first:last]
 
 
 # ------------------------------------------------------------------ the final text

@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from typing import Literal, get_args
 
+from src.explanation.config import MAX_PATHWAYS
 from src.explanation.facts import Facts, PathwayFacts
 from src.explanation.tags import cell_type_tag, gene_tag, pathway_tag, strip_tags
 
@@ -72,8 +73,8 @@ def describe_for_judge(facts: Facts) -> list[str]:
         for line in (
             *_describe_overview(facts),
             *_describe_similarity(facts),
-            *_describe_same_pathways(facts, include_stats=False),
-            *_describe_difference_pathways(facts, include_stats=False),
+            *_describe_same_pathways(facts, include_stats=True),
+            *_describe_difference_pathways(facts, include_stats=True),
             *_describe_common_genes(facts),
             *_describe_recurring_genes(facts),
         )
@@ -245,7 +246,7 @@ def _limitations(facts: Facts) -> list[str]:
 
     if filters["max_significance_value"] is not None:
         limitations.append(
-            "Solo se consideran las rutas con significancia máxima "
+            f"Solo se consideran hasta {MAX_PATHWAYS} rutas con significancia máxima "
             f"{format_number(filters['max_significance_value'])}."
         )
 

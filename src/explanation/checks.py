@@ -9,6 +9,7 @@ from src.api.models.explanation_models import (
     ErrorSeverity,
     ExplanationError,
 )
+from src.explanation.excerpts import locate_excerpt
 from src.explanation.facts import Facts
 from src.explanation.schemas import JudgeReport
 from src.explanation.sections import Section, pattern_counts
@@ -18,7 +19,6 @@ from src.explanation.tags import (
     KnownNames,
     TagKind,
     find_tags,
-    locate_excerpt,
     tag,
 )
 from src.explanation.tracing import errors_for_trace, span
@@ -127,13 +127,17 @@ def _find_excerpt(
 ) -> tuple[Section, str] | None:
     """The section that has the excerpt and the excerpt as it is in its text (tags included).
 
-    The judge reads the text without tags, so its quote has none.
+    Tries an exact match across all sections first (hinted section first), then falls back
+    to fuzzy matching.
     """
 
     order = ([hint] if hint in sections else []) + [s for s in sections if s != hint]
-    for section in order:
-        if (located := locate_excerpt(sections[section], excerpt)) is not None:
-            return section, located
+
+    for allow_fuzzy in (False, True):
+        for section in order:
+            if (located := locate_excerpt(sections[section], excerpt, allow_fuzzy=allow_fuzzy)) is not None:
+                return section, located
+
     return None
 
 

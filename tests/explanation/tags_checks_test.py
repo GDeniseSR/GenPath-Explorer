@@ -1,9 +1,9 @@
 from src.explanation.checks import check_explanation, errors_from_judge
+from src.explanation.excerpts import locate_excerpt
 from src.explanation.schemas import JudgeFinding, JudgeReport
 from src.explanation.tags import (
     KnownNames,
     TagReport,
-    locate_excerpt,
     normalize_tags,
     trace_summary,
 )
