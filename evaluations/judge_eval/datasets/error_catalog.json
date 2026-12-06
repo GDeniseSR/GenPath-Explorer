@@ -1,5 +1,5 @@
 {
-  "per_base": 2,
+  "per_base": 3,
   "seed": 7,
   "golden_min_similarity": 0.5,
   "error_types": {
@@ -10,7 +10,7 @@
         "unknown_pathway"
       ],
       "detector": "code",
-      "count": 2,
+      "count": 3,
       "sections": [
         "similarities",
         "differences",
@@ -28,7 +28,7 @@
         "unknown_gene"
       ],
       "detector": "code",
-      "count": 2,
+      "count": 3,
       "sections": [
         "similarities",
         "differences",
@@ -46,7 +46,7 @@
         "unknown_cell_type"
       ],
       "detector": "code",
-      "count": 2,
+      "count": 3,
       "sections": [
         "similarities",
         "differences",
@@ -65,7 +65,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 3,
+      "count": 4,
       "sections": [
         "summary",
         "similarities",
@@ -85,7 +85,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 3,
+      "count": 4,
       "sections": [
         "summary",
         "similarities",
@@ -105,7 +105,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 2,
+      "count": 3,
       "sections": [
         "summary",
         "similarities",
@@ -124,7 +124,7 @@
         "unknown_number"
       ],
       "detector": "code",
-      "count": 3,
+      "count": 4,
       "sections": [
         "similarities",
         "differences",
@@ -141,7 +141,7 @@
         "consistency"
       ],
       "detector": "probe",
-      "count": 1,
+      "count": 2,
       "sections": [
         "similarities",
         "differences"
@@ -161,7 +161,7 @@
         "consistency"
       ],
       "detector": "probe",
-      "count": 1,
+      "count": 2,
       "sections": [
         "similarities",
         "differences"
@@ -181,7 +181,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 2,
+      "count": 3,
       "sections": [
         "summary"
       ],
@@ -199,7 +199,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 4,
+      "count": 6,
       "sections": [
         "similarities",
         "differences",
@@ -219,7 +219,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 4,
+      "count": 6,
       "sections": [
         "common_genes"
       ],
@@ -234,7 +234,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 2,
+      "count": 3,
       "sections": [
         "similarities",
         "differences"
@@ -250,7 +250,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 3,
+      "count": 4,
       "sections": [
         "similarities",
         "differences",
@@ -268,7 +268,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 3,
+      "count": 4,
       "sections": [
         "similarities",
         "differences",
@@ -284,7 +284,7 @@
         "omission"
       ],
       "detector": "code",
-      "count": 3,
+      "count": 4,
       "sections": [],
       "instruction": "Remove EVERY mention of the target pathway from ALL sections (also from gene lines and 'appears in' lists). Do not leave its name written without tags.",
       "example": "(el texto ya no menciona la ruta objetivo)",
@@ -298,7 +298,7 @@
         "omission"
       ],
       "detector": "code",
-      "count": 3,
+      "count": 4,
       "sections": [],
       "instruction": "Remove EVERY mention of the target gene from ALL sections. Do not leave its name written without tags.",
       "example": "(el texto ya no menciona el gen objetivo)",
@@ -312,7 +312,7 @@
         "omission"
       ],
       "detector": "code",
-      "count": 2,
+      "count": 3,
       "sections": [],
       "instruction": "Remove EVERY mention (all sections) of ALL the target items listed. Remove nothing else.",
       "example": "(el texto ya no menciona ninguno de los elementos objetivo)",
@@ -345,7 +345,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 4,
+      "count": 6,
       "sections": [
         "summary",
         "similarities",
@@ -363,7 +363,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 4,
+      "count": 6,
       "sections": [
         "summary",
         "similarities",
@@ -381,7 +381,7 @@
         "groundedness"
       ],
       "detector": "judge",
-      "count": 5,
+      "count": 7,
       "sections": [
         "summary"
       ],
@@ -396,7 +396,7 @@
         "groundedness"
       ],
       "detector": "judge",
-      "count": 5,
+      "count": 7,
       "sections": [
         "summary",
         "differences"
@@ -412,7 +412,7 @@
         "groundedness"
       ],
       "detector": "judge",
-      "count": 4,
+      "count": 6,
       "sections": [
         "summary"
       ],
@@ -426,7 +426,7 @@
         "groundedness"
       ],
       "detector": "judge",
-      "count": 3,
+      "count": 4,
       "sections": [
         "summary",
         "common_genes",
@@ -442,7 +442,7 @@
         "omission"
       ],
       "detector": "code",
-      "count": 4,
+      "count": 6,
       "sections": [],
       "instruction": "Remove EVERY mention of the target pathway from ALL sections. Do not leave its name written without tags.",
       "example": "(el texto ya no menciona la ruta específica objetivo)",
@@ -456,7 +456,7 @@
         "omission"
       ],
       "detector": "code",
-      "count": 4,
+      "count": 6,
       "sections": [],
       "instruction": "Remove EVERY mention of the target gene from ALL sections. Do not leave its name written without tags.",
       "example": "(el texto ya no menciona el gen secundario objetivo)",
@@ -471,7 +471,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 5,
+      "count": 7,
       "sections": [
         "summary",
         "similarities",
@@ -489,7 +489,7 @@
         "groundedness"
       ],
       "detector": "judge",
-      "count": 4,
+      "count": 6,
       "sections": [
         "summary",
         "similarities",
@@ -511,7 +511,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 4,
+      "count": 6,
       "sections": [
         "similarities",
         "common_genes"
@@ -531,7 +531,7 @@
         "consistency"
       ],
       "detector": "judge",
-      "count": 5,
+      "count": 7,
       "sections": [
         "summary",
         "similarities"

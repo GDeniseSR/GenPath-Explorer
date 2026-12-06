@@ -50,7 +50,7 @@ class Workspace:
 
     @property
     def dataset_path(self) -> Path:
-        return self.datasets / "judge_dataset.json"
+        return self.datasets / "detector_dataset.json"
 
     @property
     def plan_path(self) -> Path:
@@ -67,6 +67,17 @@ def write_text(path: Path, text: str) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(text, encoding="utf-8")
     temporary.replace(path)
+
+
+def ensure_blank(path: Path) -> None:
+    """Creates an empty file to paste a reply into. An existing file is never touched."""
+
+    if not path.exists():
+        write_text(path, "")
+
+
+def has_reply(path: Path) -> bool:
+    return path.exists() and bool(path.read_text(encoding="utf-8").strip())
 
 
 def write_json(path: Path, value: BaseModel | list[BaseModel] | Any) -> None:

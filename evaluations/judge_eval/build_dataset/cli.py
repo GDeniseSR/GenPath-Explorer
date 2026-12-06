@@ -6,6 +6,7 @@ from pathlib import Path
 
 from evaluations.judge_eval.build_dataset.collect import collect_all
 from evaluations.judge_eval.build_dataset.golden import (
+    apply_changes,
     make_golden_prompt,
     validate_golden_reply,
 )
@@ -13,6 +14,7 @@ from evaluations.judge_eval.build_dataset.models import (
     DatasetCase,
     GoldenBase,
     GoldenDraft,
+    GoldenReply,
     Plan,
 )
 from evaluations.judge_eval.build_dataset.plan import PlanError, build_plan
@@ -23,6 +25,7 @@ from evaluations.judge_eval.build_dataset.workspace import (
     load_catalog,
     load_configs,
     load_model,
+    parse_reply,
     read_json,
     write_json,
     write_text,
@@ -38,6 +41,19 @@ def _drafts(ws: Workspace) -> list[GoldenDraft]:
     return [load_model(path, GoldenDraft) for path in paths]
 
 
+def _has_reply(path: Path) -> bool:
+    """A reply file exists and is not just the empty placeholder."""
+
+    return path.exists() and bool(path.read_text(encoding="utf-8").strip())
+
+
+def _create_placeholder(path: Path) -> None:
+    """Empty file to paste the reply into. An existing one (maybe with a reply) is never touched."""
+
+    if not path.exists():
+        write_text(path, "")
+
+
 def cmd_collect(ws: Workspace, args: argparse.Namespace) -> None:
     result = collect_all(ws, load_configs(ws), force=args.force, only=frozenset(args.only))
     if result.failed:
@@ -50,6 +66,7 @@ def cmd_golden_prompts(ws: Workspace, args: argparse.Namespace) -> None:
     for draft in _drafts(ws):
         path = ws.file("prompts/golden", draft.base_id, ".md")
         write_text(path, make_golden_prompt(draft, min_similarity))
+        _create_placeholder(ws.file("replies/golden", draft.base_id, ".json"))
         print(f"[golden-prompts] {path}  -> save the reply in {ws.file('replies/golden', draft.base_id, '.json')}")
 
 
@@ -60,7 +77,7 @@ def cmd_golden_ingest(ws: Workspace, args: argparse.Namespace) -> None:
     for draft in _drafts(ws):
         reply = ws.file("replies/golden", draft.base_id, ".json")
         fix = ws.file("prompts/golden", draft.base_id, ".fix.md")
-        if not reply.exists():
+        if not _has_reply(reply):
             print(f"[golden] {draft.base_id}: waiting for {reply}")
             continue
 
@@ -82,6 +99,37 @@ def cmd_golden_ingest(ws: Workspace, args: argparse.Namespace) -> None:
         print(f"[golden] all {total} bases are valid -> {ws.golden_bases_path}")
     else:
         print(f"[golden] {len(bases)}/{total} valid")
+
+
+def cmd_golden_apply(ws: Workspace, args: argparse.Namespace) -> None:
+    """Rewrite `sections` of replies/golden/<base>.json from the original text + its (hand-edited) `changes` list.
+
+    Without ids it does every base that has a reply."""
+
+    drafts = {draft.base_id: draft for draft in _drafts(ws)}
+    unknown = [base_id for base_id in args.base_ids if base_id not in drafts]
+    if unknown:
+        raise SystemExit(f"Unknown bases {unknown}")
+    failed = False
+    for base_id in args.base_ids or list(drafts):
+        path = ws.file("replies/golden", base_id, ".json")
+        if not _has_reply(path):
+            print(f"[golden-apply] {base_id}: no reply, skipped")
+            continue
+        text = path.read_text(encoding="utf-8")
+        sections, problems, warnings = apply_changes(drafts[base_id], parse_reply(text, GoldenReply))
+        for warning in warnings:
+            print(f"[golden-apply] {base_id}: warning: {warning}")
+        if problems:
+            failed = True
+            print(f"[golden-apply] {base_id}: NOT written:\n    " + "\n    ".join(problems))
+            continue
+        data = read_json(path)
+        write_text(path.with_suffix(".json.bak"), text)
+        write_json(path, {**data, "sections": sections})
+        print(f"[golden-apply] {base_id}: {len(data.get('changes', []))} changes applied (old reply: {path.name}.bak)")
+    if failed:
+        raise SystemExit(1)
 
 
 def _golden_bases(ws: Workspace) -> list[GoldenBase]:
@@ -114,6 +162,7 @@ def cmd_perturb_prompts(ws: Workspace, args: argparse.Namespace) -> None:
     for guide in _plan(ws).guides:
         path = ws.file("prompts/perturb", guide.guide_id, ".md")
         write_text(path, perturbation_prompt(guide, golden[guide.base_id], catalog))
+        _create_placeholder(ws.file("replies/perturb", guide.guide_id, ".json"))
     print(f"[perturb-prompts] written in {ws.work / 'prompts' / 'perturb'}; save replies in {ws.work / 'replies' / 'perturb'}/<guide_id>.json")
 
 
@@ -124,7 +173,7 @@ def cmd_perturb_ingest(ws: Workspace, args: argparse.Namespace) -> None:
     for guide in plan.guides:
         reply = ws.file("replies/perturb", guide.guide_id, ".json")
         fix = ws.file("prompts/perturb", guide.guide_id, ".fix.md")
-        if not reply.exists():
+        if not _has_reply(reply):
             print(f"[perturb] {guide.guide_id}: waiting for {reply}")
             continue
 
@@ -162,7 +211,7 @@ def cmd_status(ws: Workspace, args: argparse.Namespace) -> None:
         stage = [
             ("draft", ws.file("drafts", base.base_id, ".json").exists()),
             ("golden prompt", ws.file("prompts/golden", base.base_id, ".md").exists()),
-            ("reply", ws.file("replies/golden", base.base_id, ".json").exists()),
+            ("reply", _has_reply(ws.file("replies/golden", base.base_id, ".json"))),
             ("fix pending", ws.file("prompts/golden", base.base_id, ".fix.md").exists()),
         ]
         print(f"{base.base_id:14} " + "  ".join(f"{n}={'y' if ok else '-'}" for n, ok in stage))
@@ -177,6 +226,7 @@ def main(argv: list[str] | None = None) -> int:
         ("collect", cmd_collect, True),
         ("golden-prompts", cmd_golden_prompts, False),
         ("golden-ingest", cmd_golden_ingest, False),
+        ("golden-apply", cmd_golden_apply, False),
         ("plan", cmd_plan, True),
         ("perturb-prompts", cmd_perturb_prompts, False),
         ("perturb-ingest", cmd_perturb_ingest, False),
@@ -185,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
         sub = commands.add_parser(name)
         if force:
             sub.add_argument("--force", action="store_true")
+        if name == "golden-apply":
+            sub.add_argument("base_ids", nargs="*", metavar="BASE_ID", help="default: all")
         if name == "collect":
             sub.add_argument("--only", nargs="+", default=[], metavar="BASE_ID", help="generate just these ids")
         sub.set_defaults(function=function)

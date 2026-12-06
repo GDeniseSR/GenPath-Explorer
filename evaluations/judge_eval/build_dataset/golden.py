@@ -1,5 +1,6 @@
 """Steps 3-4: prompts to correct the generated explanations, and the check of the corrected ones."""
 
+import re
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
@@ -10,7 +11,7 @@ from evaluations.judge_eval.build_dataset.models import (
     GoldenReply,
 )
 from evaluations.judge_eval.build_dataset.prompts import golden_prompt
-from evaluations.judge_eval.build_dataset.textutil import canon
+from evaluations.judge_eval.build_dataset.textutil import canon, split_units, squeeze
 from evaluations.judge_eval.build_dataset.workspace import ReplyFormatError, parse_reply
 from src.explanation.checks import check_explanation
 from src.explanation.facts import Facts
@@ -23,6 +24,47 @@ class GoldenResult:
     issues: list[str]
     warnings: list[str]
     base: GoldenBase | None
+
+
+FUZZY_MATCH_MINIMUM = 0.75  # A `before` that is not literally in the text is matched to its most similar sentence.
+
+
+def _locate(text: str, before: str) -> tuple[int, int, float] | None:
+    """Span of `before` in the text: literal (loose on whitespace) or else the most similar sentence/line."""
+
+    literal = re.search(r"\s+".join(re.escape(word) for word in before.split()), text)
+    if literal:
+        return literal.start(), literal.end(), 1.0
+    target = squeeze(before.replace("\\*", "*"))
+    best: tuple[int, int, float] | None = None
+    for unit in split_units(text):
+        ratio = SequenceMatcher(None, squeeze(unit.text), target, autojunk=False).ratio()
+        if ratio >= FUZZY_MATCH_MINIMUM and (best is None or ratio > best[2]):
+            best = (unit.start, unit.end, ratio)
+    return best
+
+
+def apply_changes(draft: GoldenDraft, reply: GoldenReply) -> tuple[dict[Section, str], list[str], list[str]]:
+    """The generated text with exactly the changes of the reply's list applied (before -> after).
+
+    For when the list was edited by hand: a change that was deleted from the list is reverted to the original
+    sentence, and an edited `after` is what ends up in the text. Returns (sections, problems, warnings).
+    """
+
+    sections = dict(draft.sections)
+    problems: list[str] = []
+    warnings: list[str] = []
+    for note in reply.changes:
+        text = sections.get(note.section)  # type: ignore[call-overload]
+        found = _locate(text, note.before) if text is not None and note.before.strip() else None
+        if found is None:
+            problems.append(f"[{note.section}] `before` not found in the original: {note.before[:80]!r}")
+            continue
+        start, end, ratio = found
+        if ratio < 1.0:
+            warnings.append(f"[{note.section}] `before` matched approximately ({ratio:.2f}): {note.before[:60]!r}")
+        sections[note.section] = text[:start] + note.after + text[end:]  # type: ignore[index]
+    return sections, problems, warnings
 
 
 def make_golden_prompt(draft: GoldenDraft, min_similarity: float) -> str:

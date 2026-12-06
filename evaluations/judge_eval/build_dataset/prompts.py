@@ -95,13 +95,13 @@ Below is a Spanish explanation of GSEA results, written by an automated system. 
 """
 
 
-def fix_prompt(issues: Sequence[str], what: str) -> str:
+def fix_prompt(issues: Sequence[str], what: str, extra: str = "") -> str:
     lines = "\n".join(f"- {issue}" for issue in issues)
     return f"""\
 Your last reply has problems. Fix them and send the COMPLETE {what} again (same JSON format, all sections{', all errors' if 'errors' in what else ''}), changing only what is needed to solve them. Do not touch anything else.
 
 {lines}
-
+{extra}
 {REPLY_RULE}
 """
 

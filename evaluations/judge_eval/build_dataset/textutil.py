@@ -3,6 +3,7 @@
 import hashlib
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
@@ -83,6 +84,44 @@ def diff_units(old_text: str, new_text: str) -> list[Hunk]:
         for tag, i1, i2, j1, j2 in matcher.get_opcodes()
         if tag != "equal"
     ]
+
+
+def revert_hunks(old_text: str, new_text: str, should_revert: Callable[[Hunk], bool]) -> tuple[str, list[Hunk]]:
+    """new_text, with the changes that should_revert accepts put back as they were in old_text."""
+
+    old, new = split_units(old_text), split_units(new_text)
+    matcher = SequenceMatcher(None, [u.key for u in old], [u.key for u in new], autojunk=False)
+    pieces: list[str] = []
+    cursor = 0
+    reverted: list[Hunk] = []
+
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        hunk = Hunk(tuple(old[i1:i2]), tuple(new[j1:j2]))
+        if not should_revert(hunk):
+            continue
+        reverted.append(hunk)
+        start = new[j1].start if j1 < j2 else (new[j1].start if j1 < len(new) else len(new_text))
+        end = new[j2 - 1].end if j1 < j2 else start
+        before = new_text[cursor:start]
+        if i1 == i2:  # An inserted sentence is removed together with the space or line break before it.
+            before = before.rstrip(" \t")
+            if before.endswith("\n") and (end >= len(new_text) or new_text[end] == "\n"):
+                before = before[:-1]
+        pieces.append(before)
+        if i1 < i2:
+            restored = old_text[old[i1].start : old[i2 - 1].end]
+            at_line_start = old[i1].start == 0 or old_text[old[i1].start - 1] == "\n"
+            if j1 == j2 and pieces and pieces[-1] and not pieces[-1].endswith(("\n", " ")):
+                restored = ("\n" if at_line_start else " ") + restored
+            elif j1 == j2 and j1 < len(new):
+                restored += "\n" if at_line_start else " "
+            pieces.append(restored)
+        cursor = end
+
+    pieces.append(new_text[cursor:])
+    return "".join(pieces), reverted
 
 
 def find_spans(text: str, fragment: str) -> list[tuple[int, int]]:

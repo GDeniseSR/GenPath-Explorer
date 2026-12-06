@@ -11,10 +11,12 @@ Everything that needs a language model for the dataset goes through ChatGPT's no
 | 1 | Generate N explanations from the **API request forms** in `datasets/generation_configs.json` (PUT settings, then POST `/explanation/{dataset_id}?refresh=true`, SSE) | `collect` | Start the backend; fill in `dataset_id` and `request` of each base |
 | 2 | Extract `facts`, the four sections (tags back to `<pw>ID</pw>`) and the errors the system left | (same command) | – |
 | 3 | One prompt per base: facts as the generator saw them + text + detected errors, asking for minimal corrections | `golden-prompts` | Paste each `prompts/golden/<base>.md` into ChatGPT |
-| 4 | Corrected sections come back as JSON | `golden-ingest` | Save the reply in `replies/golden/<base>.json` |
+| 4 | Corrected sections come back as JSON | `golden-ingest` | Save the reply in `replies/golden/<base>.json` (`golden-prompts` creates the blank file). **Review its `changes` list by hand**, then run `golden-apply` (see section 2) |
 | 5 | Plan the errors (K texts per base) from `datasets/error_catalog.json` and write one prompt per text | `plan`, `perturb-prompts` | Paste `prompts/perturb/<guide>.md` |
 | 6 | Perturbed sections + error manifest come back as JSON | `perturb-ingest` | Save the reply in `replies/perturb/<guide>.json` |
 | 7 | Validation. Problems become `<guide>.fix.md` (golden: `<base>.fix.md`) | `perturb-ingest` again | Paste the fix prompt in the **same** chat, save the new reply, repeat |
+
+`golden-apply` is run between steps 4 and the ingest whenever a `changes` list was edited by hand.
 
 Steps 4 and 7 loop until `golden_bases.json` and `detector_dataset.json` are written. `status` shows where each base is. Run from the repository root: `python -m evals.detector_dataset <command>` (`--root evals` by default).
 
@@ -37,6 +39,24 @@ A corrected base is accepted when:
 1. The reply parses and has the four sections.
 2. After `normalize_tags`, `check_explanation` returns **0 errors**, with no malformed tags and no H1/H2 titles.
 3. Each section keeps ≥ `golden_min_similarity` (0.5) similarity with the generated text (minimal edits, same style).
+
+### Manual review of the changes (what was done)
+
+ChatGPT's reply has two parts: `sections` (the corrected text) and `changes` (a list of `{section, before, after, reason}`, its own summary of what it edited). That summary is incomplete and the sections can contain edits that it never lists, so **the golden replies were reviewed by hand on the `changes` list, and the list is the source of truth**:
+
+- **Rejected change**: the entry was deleted from `changes`. The sentence goes back to the original generated text.
+- **Modified change**: the `after` of the entry was rewritten by hand. That text is what ends up in the golden section.
+- **Accepted change**: the entry was left as it was.
+- `reason` was **not** updated when an `after` was edited (the reasons are ChatGPT's and may no longer describe the final text).
+- 8 of the 10 golden replies were edited this way; `gobp_synthetic_brain_3` has the most edits.
+
+After reviewing, `golden-apply` (no arguments = every base with a reply; or `golden-apply <base_id> ...`) rebuilds the `sections` of each reply as *original text + the `changes` of the list*: each `before` is replaced by its `after`. A `before` that is not literal in the original is matched to the most similar sentence (≥ 0.75, a warning is printed); if none is found the base is not written and the problem is listed. The previous reply is saved as `<base>.json.bak`. Then `golden-ingest` validates as usual.
+
+Consequences:
+
+- Anything ChatGPT changed in `sections` but did not list in `changes` is **reverted** by `golden-apply`. If that revert leaves errors in the text, `golden-ingest` rejects the base: add the missing entry to `changes` (or fix the sentence) and apply again.
+- Do not edit `sections` by hand: `golden-apply` overwrites them. Edit `changes`.
+- `golden_bases.json` keeps the reviewed `changes` list, so it documents which edits of the generated text were accepted, modified or rejected.
 
 Findings of the system that are still in the text only print a warning (they may be judge false positives). The judge is **not** used to certify the golden bases, so the false-positive rate is not biased downwards. Adjudicate the judge's findings on them by hand during the evaluation.
 
@@ -81,7 +101,7 @@ It cannot check meaning (is the "inverted" direction really wrong?). Skim the fi
 
 ### Dataset format
 
-`golden_bases.json`: `[{base_id, size, facts, sections, draft_errors, changes}]`.
+`golden_bases.json`: `[{base_id, size, facts, sections, draft_errors, changes}]`, where `changes` is the list **after the manual review** (section 2): `{section, before, after, reason}` per accepted or modified edit, with no entry for rejected ones.
 `detector_dataset.json`: `[{case_id, base_id, size, sections, errors: [{error_id, error_type, severity, check, accepted_checks, detector, section, excerpt, message, entity, targets, diff_hunk}]}]`, where `severity/check/section/excerpt/message` are the fields of `ExplanationError`.
 
 ## 6. Running the evaluation (`evals/run_detector_eval.py`)
