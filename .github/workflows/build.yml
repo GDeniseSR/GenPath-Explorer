@@ -48,10 +48,12 @@ jobs:
 
       # --------------------------------------------------
       # 2. Install uv
+      #    (setup-uv publishes exact tags only, so it is pinned by commit.)
+      #    The Python version comes from .python-version in the repo root.
       # --------------------------------------------------
 
       - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: latest-known
           enable-cache: true
@@ -146,19 +148,39 @@ jobs:
               throw "Inno Setup installation failed."
           }
 
-          # Locate ISCC.exe.
-          $possiblePaths = @(
-              (Join-Path $env:ProgramFiles "Inno Setup 7\ISCC.exe"),
-              (Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Inno Setup 7\ISCC.exe")
+          # Locate ISCC.exe. Inno Setup 7 may be installed per-user or for all users.
+          $searchDirs = @(
+              (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 7"),
+              (Join-Path $env:ProgramFiles "Inno Setup 7"),
+              (Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Inno Setup 7")
           )
 
-          $iscc = $possiblePaths |
+          $iscc = $searchDirs |
+              ForEach-Object { Join-Path $_ "ISCC.exe" } |
               Where-Object { Test-Path $_ } |
               Select-Object -First 1
+
+          # The installer may have updated PATH for this machine or user.
+          if (-not $iscc) {
+              $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+              if ($cmd) { $iscc = $cmd.Source }
+          }
+
+          # Last resort: search the usual roots.
+          if (-not $iscc) {
+              $roots = @($env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)}) |
+                  Where-Object { $_ -and (Test-Path $_) }
+              $found = $roots | ForEach-Object {
+                  Get-ChildItem -Path $_ -Filter ISCC.exe -Recurse -ErrorAction SilentlyContinue
+              } | Select-Object -First 1
+              if ($found) { $iscc = $found.FullName }
+          }
 
           if (-not $iscc) {
               throw "Could not find Inno Setup compiler (ISCC.exe)."
           }
+
+          Write-Host "Using ISCC: $iscc"
 
           # Compile into a predictable output directory.
           $outputDir = Join-Path $env:GITHUB_WORKSPACE "installer-output"
@@ -271,3 +293,40 @@ jobs:
           name: GenPathExplorer-macos-${{ matrix.arch }}-dmg
           path: GenPathExplorer-macos-${{ matrix.arch }}.dmg
           if-no-files-found: error
+
+  # ====================================================
+  # RELEASE (only when a v* tag is pushed)
+  # ====================================================
+
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # needed to create the release
+      actions: read     # needed to download this run's artifacts
+
+    steps:
+      - name: Download build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "${{ github.run_id }}" \
+            --pattern "*-installer" \
+            --pattern "*-dmg" \
+            --dir release-files
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          find release-files -type f
+          gh release create "${{ github.ref_name }}" \
+            --title "GenPathExplorer ${{ github.ref_name }}" \
+            --generate-notes \
+            release-files/*/*
