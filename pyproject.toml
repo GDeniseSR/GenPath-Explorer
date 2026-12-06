@@ -20,6 +20,9 @@ dependencies = [
 ]
 
 [dependency-groups]
+build = [
+    "pyinstaller>=6.22.3",
+]
 dev = [
     "mlflow>=3.18.0",
     "pytest>=9.2.0",

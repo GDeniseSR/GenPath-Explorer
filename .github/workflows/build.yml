@@ -1,0 +1,273 @@
+name: Build GenPathExplorer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }} (${{ matrix.arch }})
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows x64
+          - os: windows-2025
+            platform: windows
+            arch: x64
+            icon: icon.ico
+
+          # macOS Apple Silicon
+          - os: macos-15
+            platform: macos
+            arch: arm64
+            icon: icon.icns
+
+          # macOS Intel
+          - os: macos-15-intel
+            platform: macos
+            arch: x86_64
+            icon: icon.icns
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+
+      # --------------------------------------------------
+      # 1. Get source code
+      # --------------------------------------------------
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # --------------------------------------------------
+      # 2. Install uv
+      # --------------------------------------------------
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          version: latest-known
+          enable-cache: true
+          require-checksums: true
+
+      # --------------------------------------------------
+      # 3. Build with PyInstaller
+      # --------------------------------------------------
+
+      - name: Build application with PyInstaller
+        run: >
+          uv run
+          --isolated
+          --locked
+          --no-dev
+          --group build
+          pyinstaller
+          --noconfirm
+          --clean
+          --name GenPathExplorer
+          --windowed
+          --icon "${{ matrix.icon }}"
+          --add-data "frontend:frontend"
+          --add-data "splash:splash"
+          --add-data "data/samples:data/samples"
+          --add-data "data/gene_info_hgnc:data/gene_info_hgnc"
+          main.py
+
+      # ==================================================
+      # WINDOWS
+      # ==================================================
+
+      # --------------------------------------------------
+      # 4. Upload raw Windows PyInstaller output
+      # --------------------------------------------------
+
+      - name: Upload Windows PyInstaller output
+        if: matrix.platform == 'windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: GenPathExplorer-windows-pyinstaller
+          path: dist/GenPathExplorer/
+          if-no-files-found: error
+
+      # --------------------------------------------------
+      # 5. Find and compile Inno Setup script
+      # --------------------------------------------------
+
+      - name: Compile Inno Setup installer if available
+        id: inno
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          # Prefer installer.iss if it exists in the repository root.
+          $preferredScript = Join-Path $env:GITHUB_WORKSPACE "installer.iss"
+
+          if (Test-Path $preferredScript) {
+              $issScript = $preferredScript
+          }
+          else {
+              # Otherwise, look for a single .iss file in the root.
+              $issFiles = @(
+                  Get-ChildItem -LiteralPath $env:GITHUB_WORKSPACE `
+                      -Filter "*.iss" -File
+              )
+
+              if ($issFiles.Count -eq 0) {
+                  Write-Host "No Inno Setup script found. Skipping installer."
+                  "compiled=false" >> $env:GITHUB_OUTPUT
+                  exit 0
+              }
+
+              if ($issFiles.Count -gt 1) {
+                  throw "Multiple .iss files found. Keep the main script as installer.iss."
+              }
+
+              $issScript = $issFiles[0].FullName
+          }
+
+          Write-Host "Using Inno Setup script: $issScript"
+
+          # Install Inno Setup 7.
+          winget install `
+              --id JRSoftware.InnoSetup.7 `
+              --exact `
+              --source winget `
+              --silent `
+              --accept-package-agreements `
+              --accept-source-agreements
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Inno Setup installation failed."
+          }
+
+          # Locate ISCC.exe.
+          $possiblePaths = @(
+              (Join-Path $env:ProgramFiles "Inno Setup 7\ISCC.exe"),
+              (Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Inno Setup 7\ISCC.exe")
+          )
+
+          $iscc = $possiblePaths |
+              Where-Object { Test-Path $_ } |
+              Select-Object -First 1
+
+          if (-not $iscc) {
+              throw "Could not find Inno Setup compiler (ISCC.exe)."
+          }
+
+          # Compile into a predictable output directory.
+          $outputDir = Join-Path $env:GITHUB_WORKSPACE "installer-output"
+
+          New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+
+          & $iscc "--output-dir=$outputDir" $issScript
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Inno Setup compilation failed."
+          }
+
+          # Verify that an installer was actually generated.
+          $installers = @(
+              Get-ChildItem -LiteralPath $outputDir -Filter "*.exe" -File
+          )
+
+          if ($installers.Count -eq 0) {
+              throw "Inno Setup completed but did not generate an EXE."
+          }
+
+          Write-Host "Generated installer(s):"
+          $installers | ForEach-Object { Write-Host $_.FullName }
+
+          "compiled=true" >> $env:GITHUB_OUTPUT
+
+      # --------------------------------------------------
+      # 6. Upload final Windows installer
+      # --------------------------------------------------
+
+      - name: Upload Windows installer
+        if: matrix.platform == 'windows' && steps.inno.outputs.compiled == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: GenPathExplorer-windows-installer
+          path: installer-output/*.exe
+          if-no-files-found: error
+
+      # ==================================================
+      # MACOS
+      # ==================================================
+
+      # --------------------------------------------------
+      # 7. Create intermediate .app ZIP and final DMG
+      # --------------------------------------------------
+
+      - name: Package macOS application and create DMG
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APP="dist/GenPathExplorer.app"
+          STAGING="$RUNNER_TEMP/GenPathExplorer-dmg"
+
+          # Verify that PyInstaller created the app bundle.
+          if [[ ! -d "$APP" ]]; then
+              echo "PyInstaller did not create $APP"
+              exit 1
+          fi
+
+          # ----------------------------------------------
+          # Intermediate: preserve the .app in a ZIP
+          # ----------------------------------------------
+
+          ditto -c -k --sequesterRsrc --keepParent \
+              "$APP" \
+              "GenPathExplorer-macos-${{ matrix.arch }}-app.zip"
+
+          # ----------------------------------------------
+          # Final: create the DMG
+          # ----------------------------------------------
+
+          mkdir -p "$STAGING"
+
+          # Copy application into DMG staging directory.
+          ditto "$APP" "$STAGING/GenPathExplorer.app"
+
+          # Create Applications shortcut.
+          ln -s /Applications "$STAGING/Applications"
+
+          # Generate compressed disk image.
+          hdiutil create \
+              -volname "GenPathExplorer" \
+              -srcfolder "$STAGING" \
+              -ov \
+              -format UDZO \
+              "GenPathExplorer-macos-${{ matrix.arch }}.dmg"
+
+      # --------------------------------------------------
+      # 8. Upload intermediate macOS .app
+      # --------------------------------------------------
+
+      - name: Upload macOS PyInstaller app
+        if: matrix.platform == 'macos'
+        uses: actions/upload-artifact@v7
+        with:
+          name: GenPathExplorer-macos-${{ matrix.arch }}-app
+          path: GenPathExplorer-macos-${{ matrix.arch }}-app.zip
+          if-no-files-found: error
+
+      # --------------------------------------------------
+      # 9. Upload final macOS DMG
+      # --------------------------------------------------
+
+      - name: Upload macOS installer
+        if: matrix.platform == 'macos'
+        uses: actions/upload-artifact@v7
+        with:
+          name: GenPathExplorer-macos-${{ matrix.arch }}-dmg
+          path: GenPathExplorer-macos-${{ matrix.arch }}.dmg
+          if-no-files-found: error
