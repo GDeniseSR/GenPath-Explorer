@@ -1,0 +1,161 @@
+{
+  "api_url": "http://127.0.0.1:28473/api",
+  "timeout_seconds": 300,
+  "cooldown_seconds": 35,
+  "default_settings": {
+    "generator": {
+      "provider": "gemini",
+      "model_id": "gemini-flash-lite-latest"
+    },
+    "judge": {
+      "provider": "gemini",
+      "model_id": "gemini-flash-lite-latest"
+    },
+    "use_judge": true,
+    "use_fallback": false,
+    "max_corrections": 2
+  },
+  "default_request": {
+    "collection": "hallmark"
+  },
+  "bases": [
+    {
+      "base_id": "kegg_synthetic_1",
+      "size": "big",
+      "dataset_id": 6,
+      "request": {
+        "collection": "KEGG",
+        "cell_types": [
+          "Celulas endoteliales",
+          "Linfocitos T CD4",
+          "Linfocitos T CD8",
+          "Macrofagos",
+          "Tumor"
+        ]
+      },
+      "notes": "Otra coleccion (KEGG), 5 tipos celulares, formato clusterProfiler completo (con columnas ID y Description a la vez), mezcla de CSV, TSV, XLSX y CSV con BOM."
+    },
+    {
+      "base_id": "reactome_synthetic_mouse_2",
+      "size": "medium",
+      "dataset_id": 7,
+      "request": {
+        "collection": "Reactome",
+        "cell_types": [
+          "Celulas de Kupffer",
+          "Celulas estrelladas",
+          "Colangiocitos",
+          "Hepatocitos"
+        ]
+      },
+      "notes": "coleccion Reactome, genes de RATON (Apoa1, Cd74...), formato fgsea (pathway, pval, padj, log2err, ES, NES, size, leadingEdge) en TSV, JSON y CSV."
+    },
+    {
+      "base_id": "gobp_synthetic_brain_3",
+      "size": "big",
+      "dataset_id": 8,
+      "request": {
+        "collection": "GO",
+        "cell_types": [
+          "Astrocitos",
+          "Microglía",
+          "Neuronas excitadoras",
+          "Neuronas inhibidoras",
+          "Oligodendrocitos"
+        ]
+      },
+      "notes": "coleccion GO (GOBP_), CSV como los guarda Excel en espanol (separador ';', coma decimal, codificacion Windows-1252 en 3 archivos y UTF-8 con BOM en 2), nombre con tilde (Microglía), y 122 rutas por archivo (mas de 100, lo que activa el modo 'coleccion grande' de la pestana Genes)."
+    },
+    {
+      "base_id": "kegg_synthetic_no_genes_4",
+      "size": "medium",
+      "dataset_id": 9,
+      "request": {
+        "collection": "KEGG",
+        "cell_types": [
+          "Estroma",
+          "Inmune",
+          "Tumor"
+        ]
+      },
+      "notes": "Salida de GSEA de escritorio (Broad): NAME, SIZE, ES, NES, NOM p-val, FDR q-val..., sin lista de genes."
+    },
+    {
+      "base_id": "hallmark_synthetic_edge_cases_5",
+      "count": 2,
+      "size": "medium",
+      "dataset_id": 10,
+      "request": {
+        "collection": "Hallmark",
+        "cell_types": [
+          "Células dendríticas plasmocitoides (pDC)",
+          "Estroma",
+          "Hepatico",
+          "Inmune",
+          "Sano",
+          "Sin cambios"
+        ]
+      },
+      "notes": "Diferentes errores y edge cases. Significancia diferente, tipo de célula sin pathways significantes, etc."
+    },
+    {
+      "base_id": "hallmark_synthetic_small_6",
+      "size": "small",
+      "dataset_id": 11,
+      "request": {
+        "collection": "Hallmark",
+        "cell_types": [
+          "Tumor",
+          "CD8 T",
+          "NK"
+        ]
+      },
+      "notes": "Small dataset with 2 collections. This is the hallmark one."
+    },
+    {
+      "base_id": "reactome_synthetic_small_6",
+      "size": "small",
+      "dataset_id": 11,
+      "request": {
+        "collection": "Reactome",
+        "cell_types": [
+          "Tumor",
+          "CD8 T",
+          "NK"
+        ]
+      },
+      "notes": "Small dataset with 2 collections. This is the reactome one."
+    },
+    {
+      "base_id": "hallmark_synthetic_sample_0",
+      "size": "small",
+      "dataset_id": 1,
+      "request": {
+        "collection": "Hallmark",
+        "cell_types": [
+          "Melanocitos",
+          "Fibroblastos",
+          "NK",
+          "Queratinocitos"
+        ]
+      },
+      "notes": "Small synthetic dataset."
+    },
+    {
+      "base_id": "hallmark_real_data",
+      "size": "big",
+      "dataset_id": 3,
+      "request": {
+        "collection": "Hallmark",
+        "cell_types": [
+          "Fibroblasts",
+          "Macrophages",
+          "NK",
+          "Tumor cells",
+          "CD8T cells"
+        ]
+      },
+      "notes": "Real public dataset provided by CiMUS."
+    }
+  ]
+}

@@ -1,0 +1,106 @@
+# Layer 2 Evaluation: Verification & Error-Detection Benchmark (v2)
+
+Evaluates `check` + `judge` (`src/explanation/graph.py`) against the acceptance targets of `modulo-explicacion.md`: critical recall ≥ 90 %, serious ≥ 80 %, minor ≥ 60 %, from a synthetic dataset with ≥ 20 errors per category. It also measures false positives on clean texts.
+
+Everything that needs a language model for the dataset goes through ChatGPT's normal web interface (copy and paste). The scripts write the prompts and check the replies, so no API key is needed for the dataset. Code lives in `judge_eval/build_dataset/`.
+
+## 1. Workflow
+
+| # | Step | Command | You do |
+| --- | ------ | --------- | -------- |
+| 1 | Generate N explanations from the **API request forms** in `datasets/generation_configs.json` (PUT settings, then POST `/explanation/{dataset_id}?refresh=true`, SSE) | `collect` | Start the backend; fill in `dataset_id` and `request` of each base |
+| 2 | Extract `facts`, the four sections (tags back to `<pw>ID</pw>`) and the errors the system left | (same command) | – |
+| 3 | One prompt per base: facts as the generator saw them + text + detected errors, asking for minimal corrections | `golden-prompts` | Paste each `prompts/golden/<base>.md` into ChatGPT |
+| 4 | Corrected sections come back as JSON | `golden-ingest` | Save the reply in `replies/golden/<base>.json` |
+| 5 | Plan the errors (K texts per base) from `datasets/error_catalog.json` and write one prompt per text | `plan`, `perturb-prompts` | Paste `prompts/perturb/<guide>.md` |
+| 6 | Perturbed sections + error manifest come back as JSON | `perturb-ingest` | Save the reply in `replies/perturb/<guide>.json` |
+| 7 | Validation. Problems become `<guide>.fix.md` (golden: `<base>.fix.md`) | `perturb-ingest` again | Paste the fix prompt in the **same** chat, save the new reply, repeat |
+
+Steps 4 and 7 loop until `golden_bases.json` and `detector_dataset.json` are written. `status` shows where each base is. Run from the repository root: `python -m evals.detector_dataset <command>` (`--root evals` by default).
+
+Work files (`evals/work/detector_dataset/`): `raw/`, `drafts/`, `prompts/`, `replies/`, `plan.json`. Final files (`evals/datasets/`): `golden_bases.json`, `detector_dataset.json`.
+
+Notes for steps 1-2: the backend's `TIME_BUDGET_SECONDS` (60 s) must be raised while collecting, or sections will be filled by code (`ran_out_of_time` is printed). `use_fallback` is off in the default config so that the generator is the one you chose.
+
+**Request body**: put the fields shared by all bases in `default_request` and only the differences in each base's `request`. Fields with a default in `ComparisonFilters` can be left out. If a required one is missing, `collect` prints the endpoint's 422 message.
+
+**Several explanations per config**: each entry of `bases` has an optional `"count"` (default 1). With `"count": 3` and `"base_id": "medium_a"`, `collect` makes three separate generations (`refresh=true`, same request form) named `medium_a_01`, `medium_a_02`, `medium_a_03`. With `count` 1 the id is unchanged. The ids must stay unique after expanding.
+
+The catalog counts are fixed (99 errors), so more bases means fewer errors per text. If you grow the number of bases, raise the `count` of each error type (or lower `per_base`) to keep 4-5 errors per text.
+
+## 2. Golden bases (steps 3-4)
+
+Eight bases (`small`, `medium`, `big`, `edge_cases`, two each). Sizes matter: `MIN_COVERAGE` is 0.9 over pathways plus recurring genes, so **a base needs ≥ 10 required items to accept a single omission** (`small` bases only host `coverage_below_threshold`). Use ≥ 6 recurring genes in `medium`/`big`/`edge_cases` so `secondary_gene_omission` has targets. `edge_cases`: `pvalue` source, short cell types, negative NES, tiny p-values, comma decimals, Unicode minus.
+
+A corrected base is accepted when:
+
+1. The reply parses and has the four sections.
+2. After `normalize_tags`, `check_explanation` returns **0 errors**, with no malformed tags and no H1/H2 titles.
+3. Each section keeps ≥ `golden_min_similarity` (0.5) similarity with the generated text (minimal edits, same style).
+
+Findings of the system that are still in the text only print a warning (they may be judge false positives). The judge is **not** used to certify the golden bases, so the false-positive rate is not biased downwards. Adjudicate the judge's findings on them by hand during the evaluation.
+
+## 3. Error catalog (`datasets/error_catalog.json`)
+
+One entry per fine-grained `error_type`. It is the only place to change the taxonomy.
+
+| Field | Meaning |
+| --- | --- |
+| `severity`, `check`, `accepted_checks` | The `ExplanationError` the verifier should produce (`check` is canonical; any of `accepted_checks` counts as a hit) |
+| `detector` | `code` (`checks.py`), `judge`, or `probe` (documented limitation, reported separately) |
+| `mode` | `inject` (text changes, has `excerpt`), `omit_entity` (a pathway/gene disappears), `omit_coverage` (enough items disappear to go below 90 %), `omit_detail` (a detail disappears, tags stay) |
+| `count`, `sections` | How many of them in the dataset, and where they may go (omissions take the section from the code rule: `same` → `similarities`, other patterns → `differences`, genes → `common_genes`, coverage → `null`) |
+| `target_pool` | What the planner removes (`pathway_non_specific`, `pathway_specific`, `gene_top`, `gene_secondary`, `pathway_mixed_or_opposite`) |
+| `entity_kind`, `entity_tagged` | The error invents a name; ChatGPT must return it in `entity` |
+| `post_conditions` | Extra programmatic checks (`numbers_changed`, `direction_words_changed`, `detail_removed`, `cell_type_mentions_decreased`, `excerpt_repeated`) |
+| `instruction`, `example` | Text shown to ChatGPT |
+
+Current counts: **37 critical, 36 serious, 26 minor = 99 errors** in `per_base × 8 = 24` texts (4 to 5 per text). The loader refuses a catalog with fewer than 20 per severity.
+
+Changes from v1 of this spec: `swapped_nes` and `swapped_significance` are 1 case each (probes: the judge does not see NES or p-values, and the code only checks that a number exists, so the result is known); `partial_pathway_direction_omission` is a probe (the judge's `completeness` findings are always reported as `minor`); everything else keeps its count. The probes are reported on their own and **excluded from the acceptance recall**.
+
+## 4. Planner (step 5)
+
+`plan` assigns errors to texts deterministically (`seed` in the catalog) and writes `plan.json`:
+
+- Omission-like errors first, each with explicit **targets** chosen by code (no ambiguity for ChatGPT).
+- Per text, omissions never exceed `omission_budget(n)` (coverage stays ≥ 0.9). `coverage_below_threshold` gets its own text, with no other omission, preferably on a small base, and removes `budget + 1` items.
+- The section of every injected error is balanced across the four sections within a text.
+- If the catalog cannot be placed (for example, bases too small), `plan` stops and says which type does not fit.
+
+## 5. Validation gate (step 7)
+
+Run on every reply; any problem becomes a line in the fix prompt.
+
+1. **Manifest**: `guide_id`/`base_id`, and `error_id`, `error_type`, `severity`, `section` equal to the plan; `excerpt` null exactly for omissions.
+2. **No unexplained diff**: sentence-level diff against the golden text. Every changed or deleted unit must be explained by an injected excerpt (overlap), by the removal of an omission target's tag, or by a detail omission in its section.
+3. **Per error**: the excerpt is copied exactly, is new (except `redundancy_repetition`), `entity` is real and tagged or untagged as required, targets are no longer mentioned (also after `normalize_tags`, which re-tags bare names), and the catalog `post_conditions` hold.
+4. **Code oracle**: after `normalize_tags`, `check_explanation` must report **exactly** the code errors that were asked for (matched by check, section and entity/excerpt) and **no other**. This catches an invented name repaired as a near miss, a number that already exists in the facts, too many omissions (coverage), and any accidental number or name change.
+
+It cannot check meaning (is the "inverted" direction really wrong?). Skim the final `detector_dataset.json` once (excerpt + message per error, about an hour).
+
+### Dataset format
+
+`golden_bases.json`: `[{base_id, size, facts, sections, draft_errors, changes}]`.
+`detector_dataset.json`: `[{case_id, base_id, size, sections, errors: [{error_id, error_type, severity, check, accepted_checks, detector, section, excerpt, message, entity, targets, diff_hunk}]}]`, where `severity/check/section/excerpt/message` are the fields of `ExplanationError`.
+
+## 6. Running the evaluation (`evals/run_detector_eval.py`)
+
+For each of the 24 perturbed texts and 8 golden bases: `normalize_tags` → `complete_sections` → `check_explanation` (**`code_errors`**) → `judge_messages(facts, render_text(..., include_limitations=False))` → `ask_model(..., schema=JudgeReport)` → `errors_from_judge` (**`judge_errors`**). Record `code_errors` and `code_errors + judge_errors` separately.
+
+- **Repeats**: run the judge **R = 3-4 times** per case with the production temperature (or different seeds). Checkpoint key `(model, case_id, run)` in a JSONL file. `check_explanation` is deterministic: run it once.
+- **Timeout**: use a generous timeout (≥ 60 s) so that slow answers are not counted as misses; record latency and report the share above `JUDGE_TIMEOUT_SECONDS = 20`.
+- **Matching** (one-to-one, greedy or Hungarian): `pred.section == expected.section`; `pred.check in accepted_checks`; if both have an excerpt, they overlap (tag-normalized; compare with `excerpt` and `diff_hunk`); for omissions, the entity name appears in `pred.message`. Unmatched predictions on perturbed texts are reported as *extra*, not as false positives.
+- **Recall views**: *Strict* (`pred.severity == expected.severity`) and *Blocking* (`critical`/`serious` for expected `critical`/`serious`; any severity for `minor`).
+
+### Report
+
+1. Recall by severity (Strict and Blocking vs 90/80/60 %), **acceptance set (without probes)** and probe set separately, with Wilson 95 % intervals. Per-run mean ± sd, and per-error detection rate (found in k of R runs).
+2. Per-`error_type` matrix: `code_errors` vs `judge` vs probes. Counts of 1-5 are qualitative.
+3. Golden-base false positives: % texts flagged and % with a blocking finding, **after adjudicating each finding by hand** (real error or false positive).
+4. Judge localization rate (`excerpt != None` on non-omissions), latency and tokens.
+5. Free signal: `TagReport.untagged_unknown_ids` already flags pathway-shaped untagged names; report it as a third detector for `untagged_unknown_pathway`.
+
+## 7. Not covered here
+
+Groundedness/consistency/completeness ≥ 80 % (needs N ≥ 10 explanations and the claim-extraction judge), correction-limit overruns < 15 % and mean time < 60 s are separate criteria. `corrections_used` and wall time of the golden generation are cheap by-products, but with 8 curated bases they are not a representative sample.

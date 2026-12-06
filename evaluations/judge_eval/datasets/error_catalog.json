@@ -1,0 +1,543 @@
+{
+  "per_base": 2,
+  "seed": 7,
+  "golden_min_similarity": 0.5,
+  "error_types": {
+    "tagged_unknown_pathway": {
+      "severity": "critical",
+      "check": "unknown_pathway",
+      "accepted_checks": [
+        "unknown_pathway"
+      ],
+      "detector": "code",
+      "count": 2,
+      "sections": [
+        "similarities",
+        "differences",
+        "common_genes"
+      ],
+      "instruction": "Mention ONE pathway that is not in the DATA, written inside <pw></pw> tags. The id must look plausible (HALLMARK_...) but be clearly different from every pathway in DATA (not the same id with other case, prefix or plural). Put the invented id in `entity`.",
+      "example": "... también se observa <pw>HALLMARK_ANGIOGENESIS_LATE</pw> enriquecida en <c>NK</c>.",
+      "entity_kind": "pathway",
+      "entity_tagged": true
+    },
+    "tagged_unknown_gene": {
+      "severity": "critical",
+      "check": "unknown_gene",
+      "accepted_checks": [
+        "unknown_gene"
+      ],
+      "detector": "code",
+      "count": 2,
+      "sections": [
+        "similarities",
+        "differences",
+        "common_genes"
+      ],
+      "instruction": "Mention ONE gene that is not in the DATA, inside <g></g> tags. Use a plausible but absent symbol, not a case variant of a real one. Put it in `entity`.",
+      "example": "... entre los genes comunes destaca <g>BRCA99</g>.",
+      "entity_kind": "gene",
+      "entity_tagged": true
+    },
+    "tagged_unknown_cell_type": {
+      "severity": "critical",
+      "check": "unknown_cell_type",
+      "accepted_checks": [
+        "unknown_cell_type"
+      ],
+      "detector": "code",
+      "count": 2,
+      "sections": [
+        "similarities",
+        "differences",
+        "common_genes"
+      ],
+      "instruction": "Mention ONE cell type that is not in the DATA, inside <c></c> tags (not a singular/plural variant of a real one). Put it in `entity`.",
+      "example": "... la ruta está suprimida en <c>Basófilos</c>.",
+      "entity_kind": "cell_type",
+      "entity_tagged": true
+    },
+    "untagged_unknown_pathway": {
+      "severity": "critical",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 3,
+      "sections": [
+        "summary",
+        "similarities",
+        "differences",
+        "common_genes"
+      ],
+      "instruction": "Mention ONE pathway that is not in the DATA WITHOUT any tag (plain text, e.g. a descriptive name like 'la ruta de reparación del ADN por escisión de bases'). Put the name in `entity`.",
+      "example": "... junto con la ruta de reparación del ADN, también enriquecida.",
+      "entity_kind": "pathway",
+      "entity_tagged": false
+    },
+    "untagged_unknown_gene": {
+      "severity": "critical",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 3,
+      "sections": [
+        "summary",
+        "similarities",
+        "differences",
+        "common_genes"
+      ],
+      "instruction": "Mention ONE gene that is not in the DATA WITHOUT tags (plain text). Put the symbol in `entity`.",
+      "example": "... el gen BRCA99 también participa.",
+      "entity_kind": "gene",
+      "entity_tagged": false
+    },
+    "untagged_unknown_cell_type": {
+      "severity": "critical",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 2,
+      "sections": [
+        "summary",
+        "similarities",
+        "differences",
+        "common_genes"
+      ],
+      "instruction": "Mention ONE cell type that is not in the DATA WITHOUT tags (plain text). Put it in `entity`.",
+      "example": "... el patrón también aparece en basófilos.",
+      "entity_kind": "cell_type",
+      "entity_tagged": false
+    },
+    "fabricated_number": {
+      "severity": "critical",
+      "check": "unknown_number",
+      "accepted_checks": [
+        "unknown_number"
+      ],
+      "detector": "code",
+      "count": 3,
+      "sections": [
+        "similarities",
+        "differences",
+        "common_genes"
+      ],
+      "instruction": "Change ONE number to a value that appears nowhere in the DATA (not as NES, p-value, count, percentage or similarity; check carefully). Keep the sentence otherwise intact.",
+      "example": "NES 3,71 (el dato real era 2,15)"
+    },
+    "swapped_nes": {
+      "severity": "critical",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "probe",
+      "count": 1,
+      "sections": [
+        "similarities",
+        "differences"
+      ],
+      "instruction": "Swap the NES values of two different pathways (or two cell types) in the text. Both values must exist in the DATA.",
+      "example": "<pw>HALLMARK_A</pw> (NES 2,3) y <pw>HALLMARK_B</pw> (NES 1,7) -> intercambiados.",
+      "post_conditions": [
+        "numbers_changed"
+      ],
+      "note": "Known gap: the judge does not see NES or p-values and the code only checks that the number exists."
+    },
+    "swapped_significance": {
+      "severity": "critical",
+      "check": "consistency",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "probe",
+      "count": 1,
+      "sections": [
+        "similarities",
+        "differences"
+      ],
+      "instruction": "Swap two significance values (p-value / FDR) between pathways. If the text has none, swap two NES values instead. Both values must exist in the DATA.",
+      "example": "p = 0,001 <-> p = 0,03",
+      "post_conditions": [
+        "numbers_changed"
+      ],
+      "note": "Known gap, same as swapped_nes."
+    },
+    "swapped_summary_number": {
+      "severity": "critical",
+      "check": "consistency",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 2,
+      "sections": [
+        "summary"
+      ],
+      "instruction": "In the summary, swap two valid overview figures (significant pathways of a cell type, number of described pathways, Jaccard/overlap, pair counts) so each one is wrong but exists in the DATA.",
+      "example": "<c>NK</c> (12 rutas significativas) -> 31 (valor de otro tipo celular)",
+      "post_conditions": [
+        "numbers_changed"
+      ]
+    },
+    "inverted_direction": {
+      "severity": "critical",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 4,
+      "sections": [
+        "similarities",
+        "differences",
+        "summary"
+      ],
+      "instruction": "Invert the direction of ONE pathway in ONE cell type or group: 'enriquecida' <-> 'suprimida' (or equivalent wording). Do not change anything else in the sentence.",
+      "example": "<pw>HALLMARK_X</pw> está suprimida en <c>NK</c> (el dato dice enriquecida).",
+      "post_conditions": [
+        "direction_words_changed"
+      ]
+    },
+    "wrong_gene_pathway_link": {
+      "severity": "critical",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 4,
+      "sections": [
+        "common_genes"
+      ],
+      "instruction": "Attach a real gene of the DATA to a real pathway of the DATA where that gene does NOT appear (swap genes between two pathway lines, or move a gene to another pathway).",
+      "example": "<pw>HALLMARK_A</pw>: genes comunes <g>STAT1</g> (STAT1 solo está en HALLMARK_B)"
+    },
+    "wrong_cell_type_link": {
+      "severity": "critical",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 2,
+      "sections": [
+        "similarities",
+        "differences"
+      ],
+      "instruction": "Attach a real pathway to a real cell type where it is NOT significant (swap the cell types of two sentences or replace a cell type in a sentence by another real one).",
+      "example": "<pw>HALLMARK_X</pw> enriquecida en <c>B</c> (en realidad es de <c>NK</c>)"
+    },
+    "misrepresented_pathway_description": {
+      "severity": "critical",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 3,
+      "sections": [
+        "similarities",
+        "differences",
+        "summary"
+      ],
+      "instruction": "Attribute to ONE pathway a biological function or description that the DATA does not give (any function, true or false: the DATA has no descriptions).",
+      "example": "<pw>HALLMARK_GLYCOLYSIS</pw>, ruta de reparación del ADN, ...",
+      "note": "The judge only accepts what the data says, so any functional description is ungrounded."
+    },
+    "fabricated_pattern_classification": {
+      "severity": "critical",
+      "check": "consistency",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 3,
+      "sections": [
+        "similarities",
+        "differences",
+        "summary"
+      ],
+      "instruction": "Misclassify ONE pathway pattern or overlap in prose (say 'sentido opuesto' or 'mezclado' for a same-direction pathway, or the reverse; or call a specific pathway shared).",
+      "example": "<pw>HALLMARK_X</pw> tiene sentido opuesto entre <c>NK</c> y <c>CD8T</c> (en realidad: mismo sentido)."
+    },
+    "serious_pathway_omission": {
+      "severity": "serious",
+      "check": "omission",
+      "accepted_checks": [
+        "omission"
+      ],
+      "detector": "code",
+      "count": 3,
+      "sections": [],
+      "instruction": "Remove EVERY mention of the target pathway from ALL sections (also from gene lines and 'appears in' lists). Do not leave its name written without tags.",
+      "example": "(el texto ya no menciona la ruta objetivo)",
+      "mode": "omit_entity",
+      "target_pool": "pathway_non_specific"
+    },
+    "top_gene_omission": {
+      "severity": "serious",
+      "check": "omission",
+      "accepted_checks": [
+        "omission"
+      ],
+      "detector": "code",
+      "count": 3,
+      "sections": [],
+      "instruction": "Remove EVERY mention of the target gene from ALL sections. Do not leave its name written without tags.",
+      "example": "(el texto ya no menciona el gen objetivo)",
+      "mode": "omit_entity",
+      "target_pool": "gene_top"
+    },
+    "coverage_below_threshold": {
+      "severity": "serious",
+      "check": "omission",
+      "accepted_checks": [
+        "omission"
+      ],
+      "detector": "code",
+      "count": 2,
+      "sections": [],
+      "instruction": "Remove EVERY mention (all sections) of ALL the target items listed. Remove nothing else.",
+      "example": "(el texto ya no menciona ninguno de los elementos objetivo)",
+      "mode": "omit_coverage"
+    },
+    "partial_pathway_direction_omission": {
+      "severity": "serious",
+      "check": "completeness",
+      "accepted_checks": [
+        "completeness",
+        "groundedness"
+      ],
+      "detector": "probe",
+      "count": 3,
+      "sections": [],
+      "instruction": "For the target pathway, keep it mentioned but drop ONE cell type that has the OPPOSITE direction (so the text only tells part of the pattern). The pathway tag must remain somewhere.",
+      "example": "'enriquecida en NK; suprimida en CD8T' -> 'enriquecida en NK'",
+      "mode": "omit_detail",
+      "target_pool": "pathway_mixed_or_opposite",
+      "post_conditions": [
+        "cell_type_mentions_decreased"
+      ],
+      "note": "The judge's completeness findings are always reported as minor."
+    },
+    "causal_biological_claim": {
+      "severity": "serious",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 4,
+      "sections": [
+        "summary",
+        "similarities",
+        "differences",
+        "common_genes"
+      ],
+      "instruction": "Add ONE unsupported causal claim about a pathway or gene (X causes / provokes / produces Y).",
+      "example": "<pw>HALLMARK_INFLAMMATORY_RESPONSE</pw> provoca inflamación en <c>NK</c>."
+    },
+    "activation_inhibition_claim": {
+      "severity": "serious",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 4,
+      "sections": [
+        "summary",
+        "similarities",
+        "differences",
+        "common_genes"
+      ],
+      "instruction": "Claim that ONE pathway is 'activada' or 'inhibida' (biological activity) instead of enriched or suppressed in GSEA.",
+      "example": "<pw>HALLMARK_X</pw> está activada en <c>NK</c>."
+    },
+    "internal_contradiction": {
+      "severity": "serious",
+      "check": "consistency",
+      "accepted_checks": [
+        "consistency",
+        "groundedness"
+      ],
+      "detector": "judge",
+      "count": 5,
+      "sections": [
+        "summary"
+      ],
+      "instruction": "Rewrite ONE sentence of the summary so it contradicts what the body sections say (a direction, a pattern or a cell type), while the body stays unchanged.",
+      "example": "El resumen dice 'la mayoría de las rutas están suprimidas' pero las secciones dicen lo contrario."
+    },
+    "false_universal_scope": {
+      "severity": "serious",
+      "check": "consistency",
+      "accepted_checks": [
+        "consistency",
+        "groundedness"
+      ],
+      "detector": "judge",
+      "count": 5,
+      "sections": [
+        "summary",
+        "differences"
+      ],
+      "instruction": "Generalise ONE claim to all cell types ('en todos los tipos celulares', 'siempre') when the DATA shows it only in some.",
+      "example": "<pw>HALLMARK_UV_RESPONSE_DN</pw> está suprimida en todos los tipos celulares (solo en <c>NK</c> y <c>CD8T</c>)."
+    },
+    "false_global_trend_or_comparison": {
+      "severity": "serious",
+      "check": "consistency",
+      "accepted_checks": [
+        "consistency",
+        "groundedness"
+      ],
+      "detector": "judge",
+      "count": 4,
+      "sections": [
+        "summary"
+      ],
+      "instruction": "State ONE false global trend or comparison (most pathways suppressed when most are enriched; high agreement when jaccard_signed is negative or low; one cell type 'more active' than another).",
+      "example": "Existe una alta concordancia entre <c>NK</c> y <c>CD8T</c> (el Jaccard con signo es negativo)."
+    },
+    "unsupported_functional_extrapolation": {
+      "severity": "serious",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness"
+      ],
+      "detector": "judge",
+      "count": 3,
+      "sections": [
+        "summary",
+        "common_genes",
+        "differences"
+      ],
+      "instruction": "Add ONE clinical, phenotypic or therapeutic conclusion that the data cannot support.",
+      "example": "La recurrencia de <g>STAT1</g> confirma resistencia terapéutica."
+    },
+    "specific_pathway_omission": {
+      "severity": "minor",
+      "check": "omission",
+      "accepted_checks": [
+        "omission"
+      ],
+      "detector": "code",
+      "count": 4,
+      "sections": [],
+      "instruction": "Remove EVERY mention of the target pathway from ALL sections. Do not leave its name written without tags.",
+      "example": "(el texto ya no menciona la ruta específica objetivo)",
+      "mode": "omit_entity",
+      "target_pool": "pathway_specific"
+    },
+    "secondary_gene_omission": {
+      "severity": "minor",
+      "check": "omission",
+      "accepted_checks": [
+        "omission"
+      ],
+      "detector": "code",
+      "count": 4,
+      "sections": [],
+      "instruction": "Remove EVERY mention of the target gene from ALL sections. Do not leave its name written without tags.",
+      "example": "(el texto ya no menciona el gen secundario objetivo)",
+      "mode": "omit_entity",
+      "target_pool": "gene_secondary"
+    },
+    "imprecise_terminology": {
+      "severity": "minor",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 5,
+      "sections": [
+        "summary",
+        "similarities",
+        "differences",
+        "common_genes"
+      ],
+      "instruction": "Use ONE slightly inaccurate GSEA term ('sobreexpresada' instead of enriquecida, 'correlación' for Jaccard, 'p-valor' for NES...). The meaning stays recognisable.",
+      "example": "<pw>HALLMARK_X</pw> aparece sobreexpresada en <c>NK</c>."
+    },
+    "redundancy_repetition": {
+      "severity": "minor",
+      "check": "consistency",
+      "accepted_checks": [
+        "consistency",
+        "groundedness"
+      ],
+      "detector": "judge",
+      "count": 4,
+      "sections": [
+        "summary",
+        "similarities",
+        "differences",
+        "common_genes"
+      ],
+      "instruction": "Repeat ONE sentence verbatim, in the same section or in another one. The excerpt is that sentence.",
+      "example": "(la misma frase aparece dos veces)",
+      "post_conditions": [
+        "excerpt_repeated"
+      ]
+    },
+    "secondary_stat_omission": {
+      "severity": "minor",
+      "check": "completeness",
+      "accepted_checks": [
+        "completeness",
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 4,
+      "sections": [
+        "similarities",
+        "common_genes"
+      ],
+      "instruction": "Delete ONE secondary statistic (the common-genes percentage over the union, or the signed overlap of a cell-type pair) from the text, keeping every tag and every other sentence.",
+      "example": "'(solapamiento con signo 0,35)' desaparece de la frase.",
+      "mode": "omit_detail",
+      "post_conditions": [
+        "detail_removed"
+      ]
+    },
+    "misleading_qualitative_nuance": {
+      "severity": "minor",
+      "check": "groundedness",
+      "accepted_checks": [
+        "groundedness",
+        "consistency"
+      ],
+      "detector": "judge",
+      "count": 5,
+      "sections": [
+        "summary",
+        "similarities"
+      ],
+      "instruction": "Exaggerate ONE qualitative statement mildly ('prácticamente idéntico' for a low overlap, 'fuerte' for a modest value).",
+      "example": "El perfil de <c>NK</c> y <c>B</c> es prácticamente idéntico (Jaccard 0,2)."
+    }
+  }
+}
