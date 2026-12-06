@@ -8,8 +8,8 @@ solo hace falta arrancar el backend como siempre:
      (o, sin uv:  pip install -r requirements.txt  con las de pyproject.toml)
   2. Arrancar:                           uv run main.py
      Se abre la ventana de GenPath Explorer.
-  3. Tambien se puede abrir en el navegador:  http://127.0.0.1:8000
-     Documentacion de la API:                 http://127.0.0.1:8000/docs
+  3. Tambien se puede abrir en el navegador:  http://127.0.0.1:28473
+     Documentacion de la API:                 http://127.0.0.1:28473/docs
 
 MODIFICAR EL FRONTEND (carpeta "web")
 -------------------------------------
@@ -19,7 +19,7 @@ Hace falta Node 18 o superior.
   npm install          (una vez)
   npm run dev          abre http://localhost:5173 con recarga en vivo
                        (las llamadas a /api van al backend, que debe estar
-                       arrancado en el puerto 8000)
+                       arrancado en el puerto 28473)
   npm run build        compila y deja el resultado en ../frontend, que es
                        lo que sirve FastAPI. Hay que hacerlo antes de empaquetar.
 
@@ -60,3 +60,17 @@ Se instalan con npm (@fontsource-variable/...) y quedan empaquetadas dentro de
 ../frontend/assets al hacer "npm run build", así que la app funciona sin internet.
 Los colores y la tipografía están como variables CSS al principio de web/src/styles.css
 (modo claro en :root, modo oscuro en [data-theme="dark"]).
+
+INTERPRETACION (flujo por eventos)
+----------------------------------
+POST /api/explanation/{id} no devuelve un JSON: responde con eventos (SSE).
+  progress   un paso empieza (generating | judging | correcting, con section y correction)
+  fallback   un modelo fallo y se pasa al siguiente (se muestra al momento)
+  result     hay una interpretacion (ExplanationResponse); si viene de la cache trae cached_at
+  failure    fallo de modelo sin respaldo: error, errors y partial
+  cancelled  cancelada
+Cada ejecucion acaba con exactamente uno de result, failure o cancelled.
+POST /api/explanation/{id}/cached devuelve la guardada sin llamar a ningun modelo (se usa al abrir la pestana).
+?refresh=true escribe una nueva ("Generar de nuevo").
+La lectura del stream esta en api/client.js (streamExplanation) y el estado en hooks/useExplanation.js.
+Los ajustes incluyen use_fallback y max_corrections; cambiarlos, o cambiar modelos o filtros, da otra entrada de cache.
