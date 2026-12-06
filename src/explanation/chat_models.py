@@ -48,11 +48,11 @@ STRUCTURED_OUTPUT_OPTIONS: dict[AllowedProvider, dict] = {
     "groq": {"method": "json_schema", "strict": True},
 }
 GEMINI_THINKING_PREFIXES = ("gemini-3", "gemini-4", "gemini-flash")
-RETRYABLE_ERRORS = ("rate_limit", "unavailable", "invalid_output")
 TRUNCATED_FINISH_REASONS = ("length", "MAX_TOKENS")  # Groq, Gemini.
 ERROR_MESSAGES: dict[ModelErrorKind, str] = {
     "rate_limit": "Se ha alcanzado el límite de uso del modelo.",
     "unavailable": "El proveedor o modelo no está disponible.",
+    "timeout": "El modelo ha tardado demasiado en responder.",
     "invalid_output": "El modelo no ha respondido con el formato esperado.",
     "auth": "El proveedor ha rechazado la clave de API.",
     "bad_request": "El proveedor ha rechazado la petición. Comprueba el modelo elegido.",
@@ -258,7 +258,8 @@ def _ask_model_with_retries(
 ) -> Any:
     model_name = f"{choice.provider}/{choice.model_id}"
     output_tokens = max_output_tokens
-    transient_retries = 0
+    rate_limit_retries = 0
+    unavailable_retries = 0
     invalid_retries = 0
 
     while True:
@@ -312,7 +313,11 @@ def _ask_model_with_retries(
                 "Call %s failed after %.1f s: %s. %s", label, elapsed, kind, _details_for_log(details)
             )
             if kind == "timeout":
-                raise OutOfTimeError from error
+                if attempt_timeout < timeout_seconds:
+                    # The request was cut short by the time budget, not by the model being slow.
+                    raise OutOfTimeError from error
+                # The model took the whole per-call timeout: never retried, the fallback decides.
+                raise ModelCallError(kind, choice) from error
             last_error = error
         else:
             elapsed = time.monotonic() - attempt_started
@@ -359,42 +364,28 @@ def _ask_model_with_retries(
                 )
             kind = "invalid_output"
 
-        if kind not in RETRYABLE_ERRORS:
-            raise ModelCallError(kind, choice)
+        wait_seconds, give_up_reason = _retry_wait(
+            kind, last_error, invalid_retries, rate_limit_retries, unavailable_retries
+        )
+        if wait_seconds is not None and deadline - time.monotonic() - wait_seconds < config.MIN_CALL_SECONDS:
+            give_up_reason = f"no time left for another attempt after waiting {wait_seconds:.1f} s"
 
-        if kind == "invalid_output":
-            if invalid_retries >= 1:
-                raise ModelCallError(kind, choice)
-            invalid_retries += 1
-            # An invalid answer is usually a cut off one. Reasoning uses the same tokens.
-            output_tokens *= 2
-            wait_seconds = float(config.RETRY_WAIT_SECONDS)
-        else:
-            if transient_retries >= config.MAX_TRANSIENT_RETRIES:
-                raise ModelCallError(kind, choice)
-            transient_retries += 1
-
-            if kind == "rate_limit":
-                retry_after = _extract_retry_after(last_error) if last_error is not None else None
-                wait_seconds = (
-                    max(0.1, retry_after)
-                    if retry_after is not None
-                    else _backoff_delay(transient_retries)
-                )
-            else:
-                wait_seconds = _backoff_delay(transient_retries)
-
-        if (
-            wait_seconds > config.MAX_RETRY_WAIT_SECONDS
-            or
-            deadline - time.monotonic() - wait_seconds < config.MIN_CALL_SECONDS
-        ):
-            trace.event("gave_up", kind=kind, reason="no time left for another attempt")
+        if wait_seconds is None or give_up_reason:
+            trace.event("gave_up", kind=kind, reason=give_up_reason)
             logger.warning(
-                "Call '%s' to %s: no time left for another attempt (would wait %.1f s).",
-                run_name, model_name, wait_seconds,
+                "Call '%s' to %s: not retrying after %s: %s.", run_name, model_name, kind, give_up_reason
             )
             raise ModelCallError(kind, choice)
+
+        match kind:
+            case "invalid_output":
+                invalid_retries += 1
+                # An invalid answer is usually a cut off one. Reasoning uses the same tokens.
+                output_tokens *= 2
+            case "rate_limit":
+                rate_limit_retries += 1
+            case "unavailable":
+                unavailable_retries += 1
 
         trace.event(
             "retry", kind=kind, wait_seconds=round(wait_seconds, 1), next_max_output_tokens=output_tokens
@@ -404,6 +395,50 @@ def _ask_model_with_retries(
             run_name, model_name, kind, wait_seconds, output_tokens,
         )
         _wait_or_cancel(wait_seconds, cancelled)
+
+
+def _retry_wait(
+    kind: ModelErrorKind,
+    last_error: Exception | None,
+    invalid_retries: int,
+    rate_limit_retries: int,
+    unavailable_retries: int,
+) -> tuple[float | None, str | None]:
+    """(seconds to wait, None) if the same model is tried again, or (None, why not).
+
+    - invalid_output: MAX_INVALID_OUTPUT_RETRIES times, after RETRY_WAIT_SECONDS.
+    - rate_limit: only if the provider says how long to wait and it is at most
+      MAX_RATE_LIMIT_WAIT_SECONDS (and at most MAX_RATE_LIMIT_RETRIES times).
+    - unavailable: MAX_UNAVAILABLE_RETRIES times (0 by default), with exponential backoff.
+    - anything else (timeout, auth, bad_request, too_large): never.
+    """
+
+    match kind:
+        case "invalid_output":
+            if invalid_retries >= config.MAX_INVALID_OUTPUT_RETRIES:
+                return None, "the answer was invalid again"
+            return float(config.RETRY_WAIT_SECONDS), None
+
+        case "rate_limit":
+            if rate_limit_retries >= config.MAX_RATE_LIMIT_RETRIES:
+                return None, "rate limited again"
+            retry_after = _extract_retry_after(last_error) if last_error is not None else None
+            if retry_after is None:
+                return None, "the provider did not say how long to wait"
+            if retry_after > config.MAX_RATE_LIMIT_WAIT_SECONDS:
+                return None, (
+                    f"the provider asks to wait {retry_after:.1f} s "
+                    f"(the limit is {config.MAX_RATE_LIMIT_WAIT_SECONDS:.1f} s)"
+                )
+            return max(0.1, retry_after), None
+
+        case "unavailable":
+            if unavailable_retries >= config.MAX_UNAVAILABLE_RETRIES:
+                return None, "retries after an unavailable provider are not allowed"
+            return _backoff_delay(unavailable_retries + 1), None
+
+        case _:
+            return None, f"{kind} errors are not retried"
 
 
 def describe_exception(error: BaseException) -> dict[str, Any]:
@@ -418,11 +453,29 @@ def describe_exception(error: BaseException) -> dict[str, Any]:
         "body": getattr(error, "body", None),
         "retry_after": _get_header(headers, "retry-after") or _get_header(headers, "retry-after-ms"),
         "request_id": _get_header(headers, "x-request-id"),
-        "cause": (
-            f"{type(error.__cause__).__name__}: {error.__cause__}" if error.__cause__ is not None else None
-        ),
+        **_describe_cause(error),
     }
     return {key: value for key, value in details.items() if value is not None}
+
+
+def _describe_cause(error: BaseException) -> dict[str, Any]:
+    """The cause of an error, without repeating its message.
+
+    Libraries often re-raise a provider error wrapping the same text (google-genai's
+    ServerError becomes langchain's GoogleAPIError). Then only the type of the cause is
+    kept, so the trace shows the message once. If the cause says something else, both are kept.
+    """
+
+    cause = error.__cause__
+    if cause is None:
+        return {}
+
+    cause_type = f"{type(cause).__module__}.{type(cause).__qualname__}"
+    cause_message = str(cause).strip()
+    error_message = str(error).strip()
+    if not cause_message or cause_message in error_message or error_message in cause_message:
+        return {"cause_type": cause_type}
+    return {"cause_type": cause_type, "cause": cause_message[:2000]}
 
 
 def _text(content: Any) -> str:
@@ -462,7 +515,7 @@ def _add_usage(usage: dict[str, Any], raw: BaseMessage) -> None:
     usage["output"] += metadata.get("output_tokens", 0)
 
 
-def classify_error(error: Exception) -> ModelErrorKind | Literal["timeout"] | None:
+def classify_error(error: Exception) -> ModelErrorKind | None:
     """One name for each problem, whatever the provider. None for unknown errors.
 
     The order matters: some of these classes inherit from classes further down.
@@ -470,6 +523,9 @@ def classify_error(error: Exception) -> ModelErrorKind | Literal["timeout"] | No
 
     match error:
         case groq.APITimeoutError() | httpx2.TimeoutException() | ModelTimeoutError():
+            return "timeout"
+        case ModelAPIError() if _is_deadline_exceeded(error):
+            # Gemini answers 504 DEADLINE_EXCEEDED when the timeout we send (X-Server-Timeout) expires.
             return "timeout"
         case groq.APIStatusError(status_code=413):
             return "too_large"
@@ -500,6 +556,10 @@ def classify_error(error: Exception) -> ModelErrorKind | Literal["timeout"] | No
             return "bad_request"
         case _:
             return None
+
+
+def _is_deadline_exceeded(error: Exception) -> bool:
+    return getattr(error, "code", None) == 504 or getattr(error, "status", None) == "DEADLINE_EXCEEDED"
 
 
 def _is_too_large_error(error: Exception) -> bool:

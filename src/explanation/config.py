@@ -26,29 +26,40 @@ MIN_RECURRING_CELL_TYPES = 2
 # Total end-to-end wall-clock time budget (in seconds) for generating and judging an explanation.
 TIME_BUDGET_SECONDS = 60
 
-# Per-request timeout (in seconds) for a single-section generator call.
-GENERATOR_TIMEOUT_SECONDS = 30
+# Per-request timeout (in seconds) for a single-section generator call. A model that takes
+# longer is NOT retried: it counts as a "timeout" error and the fallback chain takes over.
+GENERATOR_TIMEOUT_SECONDS = 12
 
 # Per-request timeout (in seconds) when generating all sections in a single call (e.g. Groq).
-FULL_GENERATOR_TIMEOUT_SECONDS = 35
+FULL_GENERATOR_TIMEOUT_SECONDS = 14
 
 # Per-request timeout (in seconds) for the judge review call.
-JUDGE_TIMEOUT_SECONDS = 20
+JUDGE_TIMEOUT_SECONDS = 14
 
 # Minimum remaining time budget (in seconds) required to start a new model call or wait for a retry.
-MIN_CALL_SECONDS = 8
+MIN_CALL_SECONDS = 6
 
-# Base wait time (in seconds) before retrying an invalid/truncated answer or starting backoff.
+# Seconds to wait before retrying an invalid/truncated answer, and the base of the backoff
+# used to retry "unavailable" errors (if they are allowed to retry at all).
 RETRY_WAIT_SECONDS = 2
 
-# Maximum retry attempts on the same model for transient errors ("rate_limit" and "unavailable").
-MAX_TRANSIENT_RETRIES = 2
+# Retries on the same model after an invalid/truncated answer (the output token cap is doubled).
+MAX_INVALID_OUTPUT_RETRIES = 1
 
-# Upper bound (in seconds) for exponential backoff waits between transient-error retries.
+# Retries on the same model after an "unavailable" error (provider down, overloaded, connection).
+# 0 = go straight to the fallback. A timeout is never retried.
+MAX_UNAVAILABLE_RETRIES = 0
+
+# Upper bound (in seconds) for the exponential backoff between "unavailable" retries.
 MAX_BACKOFF_SECONDS = 8.0
 
-# Upper bound (in seconds) for ANY retry waits.
-MAX_RETRY_WAIT_SECONDS = 10.0
+# Rate limits are retried only if the provider says how long to wait (Retry-After header or
+# retry delay in the message) and that wait is at most this many seconds. With no such hint,
+# or a longer one (e.g. a daily quota), there is no retry: the fallback takes over.
+MAX_RATE_LIMIT_WAIT_SECONDS = 5.0
+
+# Safety cap on rate-limit retries on the same model (the wait limit above does not bound them).
+MAX_RATE_LIMIT_RETRIES = 2
 
 # Default output token cap (including reasoning tokens) when no task-specific limit is passed.
 # Doubled once when retrying an "invalid_output" (e.g. truncated) response.
@@ -72,7 +83,7 @@ JUDGE_OUTPUT_TOKENS = 4000
 MAX_PARALLEL_CALLS = 3
 
 # Provider error kinds that trigger falling back to an alternative model/provider.
-FALLBACK_ERROR_KINDS = ("rate_limit", "unavailable", "invalid_output", "too_large")
+FALLBACK_ERROR_KINDS = ("rate_limit", "unavailable", "timeout", "invalid_output", "too_large")
 
 # Whether the data in the prompts (the facts)
 # has the pathway, gene and cell_type tags. The models are always told to write them.

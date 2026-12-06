@@ -220,9 +220,11 @@ def _judge(state: ExplanationState, runtime: NodeRuntime, trace: Span) -> dict:
             )
             # Every failed model is reported (the primary first), not only the last one.
             reported = [e.report("judge") for e in all_errors if e.kind in REPORTED_JUDGE_ERRORS]
+            # A judge that was too slow is not an error to show: the text just was not reviewed
+            # in time, like when the budget runs out (it is not saved, the next request tries again).
             return {
                 "judge_used": False,
-                "judge_timed_out": False,
+                "judge_timed_out": any(e.kind == "timeout" for e in all_errors),
                 "judge_errors": [],
                 "model_errors": reported,
                 "fallbacks": fallbacks,

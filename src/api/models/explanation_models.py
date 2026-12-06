@@ -77,7 +77,9 @@ ErrorCheck = Literal[
     "completeness",
 ]
 
-ModelErrorKind = Literal["rate_limit", "unavailable", "invalid_output", "auth", "bad_request", "too_large"]
+ModelErrorKind = Literal[
+    "rate_limit", "unavailable", "timeout", "invalid_output", "auth", "bad_request", "too_large"
+]
 
 
 class ExplanationError(BaseModel):
@@ -164,4 +166,4 @@ class CachedExplanationResponse(BaseModel):
 
 class CancelExplanationResponse(BaseModel):
     dataset_id: int
-    status: Literal["cancellation_requested"]
+    status: Literal["cancellation_requested"]
