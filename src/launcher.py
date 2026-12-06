@@ -1,15 +1,112 @@
 import json
 import logging
+import socket
 import sys
 import threading
 import time
 
 import webview
 
-from src.config import APP_NAME, HOST, PORT, URL
+from src.config import APP_NAME, HOST
 from src.paths import APP_DATA_DIR, SPLASH_HTML_PATH
 
 logger = logging.getLogger(__name__)
+
+LOCK_PATH = APP_DATA_DIR / "app.lock"
+ALREADY_OPEN_MESSAGE = "GenPath Explorer ya esta abierto."
+
+
+class SingleInstanceLock:
+    """Exclusive lock on a file, held while the process lives.
+
+    The operating system releases it when the process ends, even after a crash,
+    so there is never a stale lock to clean up.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        self._file = None
+
+    def acquire(self) -> bool:
+        handle = open(self.path, "a+b")  # noqa: SIM115  Kept open on purpose.
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            return False
+        self._file = handle
+        return True
+
+    def release(self):
+        if self._file is None:
+            return
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                self._file.seek(0)
+                msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+            
+        except OSError:
+            pass
+        finally:
+            self._file.close()
+            self._file = None
+
+
+def notify_already_running():
+    """A windowed build has no console, so the user is told with a native dialog (Windows and macOS)."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(0, ALREADY_OPEN_MESSAGE, "GenPath Explorer", 0x40)
+        elif sys.platform == "darwin":
+            import subprocess
+
+            # The text is passed as an argument, never spliced into the script.
+            script = (
+                "on run argv\n"
+                'display dialog (item 1 of argv) with title (item 2 of argv) '
+                'buttons {"OK"} default button "OK" with icon note\n'
+                "end run"
+            )
+            subprocess.run(
+                ["osascript", "-e", script, ALREADY_OPEN_MESSAGE, "GenPath Explorer"],
+                check=False,
+                timeout=60,
+            )
+
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not show the dialog: %r", exc)
+
+
+def bind_free_port() -> socket.socket:
+    """Let the operating system pick a free port and keep it reserved.
+
+    The socket is handed to uvicorn already bound, so no other process can take
+    the port between choosing it and starting the server.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind((HOST, 0))
+        sock.set_inheritable(True)
+    except OSError:
+        sock.close()
+        raise
+    return sock
 
 # Must match the number of show_stage calls in Launcher.boot (and the loading page).
 TOTAL_STAGES = 5
@@ -25,6 +122,16 @@ class Launcher:
     def __init__(self):
         self.server = None
         self.server_thread = None
+        self.socket = None
+        self.url = None
+        self.loading_window = None
+
+        self.instance_lock = SingleInstanceLock(LOCK_PATH)
+        self.is_duplicate = not self.instance_lock.acquire()
+        if self.is_duplicate:
+            logger.warning("Another instance is already running. This one will exit.")
+            return
+
         logger.info("Creating the loading window.")
         self.loading_window = webview.create_window(
             "GenPath Explorer",
@@ -39,6 +146,9 @@ class Launcher:
         )
 
     def run(self):
+        if self.is_duplicate:
+            notify_already_running()
+            return
         try:
             logger.info("Starting the window system.")
             webview.start(
@@ -49,7 +159,7 @@ class Launcher:
             logger.info("The window system has stopped.")
         finally:
             self.stop_server()
-
+            self.instance_lock.release()
 
     @staticmethod
     def configure_webview(window):
@@ -113,12 +223,12 @@ class Launcher:
             self.show_stage(5, "Listo")
             time.sleep(max(0.0, 1.2 - (time.monotonic() - started)))
 
-            logger.info("Ready (%.1f s). Opening the main window at %s.", time.monotonic() - started, URL)
+            logger.info("Ready (%.1f s). Opening the main window at %s.", time.monotonic() - started, self.url)
             webview.settings["ALLOW_DOWNLOADS"] = True
 
             main_window = webview.create_window(
                 APP_NAME,
-                URL,
+                self.url,
                 width=1400,
                 height=900,
                 text_select=True,
@@ -140,11 +250,18 @@ class Launcher:
 
         # The default logging of uvicorn needs a console, and a windowed build has none.
         # Without its own config, its loggers go to the handlers of logging_setup.
-        self.server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, log_config=None))
+        self.socket = bind_free_port()
+        port = self.socket.getsockname()[1]
+        self.url = f"http://{HOST}:{port}"
+
+        self.server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port, log_config=None))
         self.server_thread = threading.Thread(
-            target=self.server.run, name="uvicorn", daemon=True
+            target=self.server.run,
+            kwargs={"sockets": [self.socket]},
+            name="uvicorn",
+            daemon=True,
         )
-        logger.info("Starting the server at %s:%s.", HOST, PORT)
+        logger.info("Starting the server at %s.", self.url)
         self.server_thread.start()
 
         deadline = time.monotonic() + 10
@@ -152,10 +269,7 @@ class Launcher:
             if not self.server_thread.is_alive():
                 # The reason (for example a port in use) was logged by uvicorn just before.
                 logger.error("The server thread ended before the server started.")
-                raise RuntimeError(
-                    "El servidor interno no ha arrancado. "
-                    "Puede que la aplicacion ya este abierta."
-                )
+                raise RuntimeError("El servidor interno no ha arrancado.")
             if time.monotonic() >= deadline:
                 logger.error("The server did not start in 10 seconds.")
                 self.server.should_exit = True
@@ -173,6 +287,9 @@ class Launcher:
                 logger.warning("The server did not stop in 5 seconds.")
             else:
                 logger.info("The server has stopped.")
+        if self.socket is not None:
+            self.socket.close()
+            self.socket = None
 
     def show_stage(self, step, label):
         self.evaluate_js(f"setStage({step},{TOTAL_STAGES},{json.dumps(label)})")
