@@ -25,7 +25,12 @@ from pydantic import BaseModel, SecretStr
 from evaluations.judge_eval.run_eval.cases import EvalCase, Prepared, prepare
 from src.api.models.explanation_models import ExplanationError, ModelChoice
 from src.explanation import chat_models, config
-from src.explanation.chat_models import ModelCallError, ModelFactory, OutOfTimeError, create_chat_model
+from src.explanation.chat_models import (
+    ModelCallError,
+    ModelFactory,
+    OutOfTimeError,
+    create_chat_model,
+)
 from src.explanation.checks import errors_from_judge
 from src.explanation.llm_providers import ALLOWED_PROVIDERS
 from src.explanation.schemas import JudgeFinding, JudgeReport
@@ -245,15 +250,15 @@ def run_judges(
     settings: CallSettings,
     workers: int = 1,
 ) -> list[JudgeRecord]:
-    """Every missing (model, case, run), run by run so that an interrupted evaluation is balanced.
+    """Every missing (model, case, run), grouped by (model, case) so repeated runs reuse prompt caches.
     Returns the records of this execution."""
 
     prepared = {case.case_id: prepare(case) for case in cases}
     jobs = [
         (choice, case, run)
-        for run in range(1, runs + 1)
         for choice in models
         for case in cases
+        for run in range(1, runs + 1)
         if not checkpoint.done((model_name(choice), case.case_id, run))
     ]
     total = len(cases) * len(models) * runs
