@@ -166,8 +166,38 @@ def cmd_perturb_prompts(ws: Workspace, args: argparse.Namespace) -> None:
     print(f"[perturb-prompts] written in {ws.work / 'prompts' / 'perturb'}; save replies in {ws.work / 'replies' / 'perturb'}/<guide_id>.json")
 
 
+def _load_waivers(ws: Workspace) -> dict[str, dict[str, str]]:
+    return read_json(ws.waivers_path) if ws.waivers_path.exists() else {}
+
+
+def _accept_issues(ws: Workspace, args: argparse.Namespace, catalog, golden, plan: Plan) -> None:
+    """Saves the problems that the user decided are fine: `--accept guide_03#ab12cd ...` or `--accept-all guide_03`."""
+
+    waivers = _load_waivers(ws)
+    wanted = set(args.accept)
+    for guide in plan.guides:
+        reply = ws.file("replies/perturb", guide.guide_id, ".json")
+        if not _has_reply(reply) or not (wanted or guide.guide_id in args.accept_all):
+            continue
+        known = frozenset(waivers.get(guide.guide_id, {}))
+        validation = GuideValidator(catalog, golden[guide.base_id], guide, known).validate(reply.read_text(encoding="utf-8"))
+        for issue in validation.issues:
+            if f"{guide.guide_id}#{issue.id}" in wanted or guide.guide_id in args.accept_all:
+                waivers.setdefault(guide.guide_id, {})[issue.id] = str(issue)
+                wanted.discard(f"{guide.guide_id}#{issue.id}")
+    if wanted:
+        raise SystemExit(f"Not current problems of any reply (already accepted, fixed or mistyped): {sorted(wanted)}")
+    unknown = set(args.accept_all) - {g.guide_id for g in plan.guides}
+    if unknown:
+        raise SystemExit(f"Unknown guides {sorted(unknown)}")
+    write_json(ws.waivers_path, waivers)
+
+
 def cmd_perturb_ingest(ws: Workspace, args: argparse.Namespace) -> None:
     catalog, golden, plan = load_catalog(ws), {b.base_id: b for b in _golden_bases(ws)}, _plan(ws)
+    if args.accept or args.accept_all:
+        _accept_issues(ws, args, catalog, golden, plan)
+    waivers = _load_waivers(ws)
     cases: list[DatasetCase] = []
 
     for guide in plan.guides:
@@ -177,15 +207,22 @@ def cmd_perturb_ingest(ws: Workspace, args: argparse.Namespace) -> None:
             print(f"[perturb] {guide.guide_id}: waiting for {reply}")
             continue
 
-        validation = GuideValidator(catalog, golden[guide.base_id], guide).validate(reply.read_text(encoding="utf-8"))
+        accepted = frozenset(waivers.get(guide.guide_id, {}))
+        validation = GuideValidator(catalog, golden[guide.base_id], guide, accepted).validate(reply.read_text(encoding="utf-8"))
         if validation.case is None:
             write_text(fix, fix_prompt(fix_issues(validation), "JSON with all errors"))
             print(f"[perturb] {guide.guide_id}: {len(validation.issues)} problems -> paste {fix} into the same chat")
+            for issue in validation.issues:
+                print(f"    {guide.guide_id}#{issue.id}  {issue}")
+            print(f"    (if one is fine as it is: `perturb-ingest --accept {guide.guide_id}#<id>`, or `--accept-all {guide.guide_id}`)")
             continue
 
         fix.unlink(missing_ok=True)
         cases.append(validation.case)
-        print(f"[perturb] {guide.guide_id}: OK")
+        waived = f" ({len(validation.waived)} accepted problems ignored)" if validation.waived else ""
+        print(f"[perturb] {guide.guide_id}: OK{waived}")
+        for issue in validation.waived:
+            print(f"    accepted {guide.guide_id}#{issue.id}  {issue}")
 
     if len(cases) == len(plan.guides):
         write_json(ws.dataset_path, cases)
@@ -237,6 +274,11 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--force", action="store_true")
         if name == "golden-apply":
             sub.add_argument("base_ids", nargs="*", metavar="BASE_ID", help="default: all")
+        if name == "perturb-ingest":
+            sub.add_argument("--accept", nargs="+", default=[], metavar="GUIDE#ID",
+                             help="accept these problems as they are (ids are printed with the problems)")
+            sub.add_argument("--accept-all", nargs="+", default=[], metavar="GUIDE_ID",
+                             help="accept every current problem of these guides")
         if name == "collect":
             sub.add_argument("--only", nargs="+", default=[], metavar="BASE_ID", help="generate just these ids")
         sub.set_defaults(function=function)

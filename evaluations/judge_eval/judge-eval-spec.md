@@ -104,7 +104,9 @@ It cannot check meaning (is the "inverted" direction really wrong?). Skim the fi
 `golden_bases.json`: `[{base_id, size, facts, sections, draft_errors, changes}]`, where `changes` is the list **after the manual review** (section 2): `{section, before, after, reason}` per accepted or modified edit, with no entry for rejected ones.
 `detector_dataset.json`: `[{case_id, base_id, size, sections, errors: [{error_id, error_type, severity, check, accepted_checks, detector, section, excerpt, message, entity, targets, diff_hunk}]}]`, where `severity/check/section/excerpt/message` are the fields of `ExplanationError`.
 
-## 6. Running the evaluation (`evals/run_detector_eval.py`)
+## 6. Running the evaluation (`evaluations/judge_eval/run_eval/`)
+
+Commands (resumable; set `GEMINI_API_KEY` / `GROQ_API_KEY` or use the keys saved in the app): `python -m evaluations.judge_eval.run_eval run --model gemini/gemini-flash-lite-latest --runs 3`, then `report`. `report` writes `work/judge_eval/{report.md,report.json,adjudication.json}`; fill in the verdicts of `adjudication.json` for the golden-base findings and run `report` again.
 
 For each of the 24 perturbed texts and 8 golden bases: `normalize_tags` → `complete_sections` → `check_explanation` (**`code_errors`**) → `judge_messages(facts, render_text(..., include_limitations=False))` → `ask_model(..., schema=JudgeReport)` → `errors_from_judge` (**`judge_errors`**). Record `code_errors` and `code_errors + judge_errors` separately.
 

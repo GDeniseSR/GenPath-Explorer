@@ -281,3 +281,54 @@ def test_default_request_is_merged():
         "bases": [{"base_id": "a", "size": "small", "dataset_id": 1, "request": {"direction": "up", "cell_types": ["NK"]}}],
     })
     assert configs.expanded()[0].request == {"collection": "hallmark", "direction": "up", "cell_types": ["NK"]}
+
+
+# ------------------------------------------------------------------ accepting problems
+
+
+def test_waived_problem_does_not_block(golden, catalog):
+    guide = guide_for(golden, catalog, ("tagged_unknown_gene", "common_genes", []))
+    sections = {**golden.sections, "common_genes": golden.sections["common_genes"] + "\nDestaca <g>gene1</g>."}
+    reply = reply_json(guide, sections, err_01_1={"excerpt": "Destaca <g>gene1</g>.", "entity": "gene1"})
+
+    blocked = GuideValidator(catalog, golden, guide).validate(reply)
+    assert blocked.case is None and blocked.issues
+    ids = frozenset(issue.id for issue in blocked.issues)
+    assert len(ids) == len(blocked.issues)  # ids are distinct
+
+    accepted = GuideValidator(catalog, golden, guide, ids).validate(reply)
+    assert accepted.ok and accepted.case is not None
+    assert {i.id for i in accepted.waived} == ids
+
+    # Only the accepted ones: a different problem still blocks.
+    partial = GuideValidator(catalog, golden, guide, frozenset({"nope00"})).validate(reply)
+    assert partial.case is None
+
+
+def test_cli_accept(golden, catalog, tmp_path):
+    import json
+
+    from evaluations.judge_eval.build_dataset.cli import main
+    from evaluations.judge_eval.build_dataset.workspace import Workspace, write_json
+    from evaluations.judge_eval.build_dataset.models import Plan
+
+    ws = Workspace(tmp_path)
+    (tmp_path / "datasets").mkdir()
+    (tmp_path / "datasets" / "error_catalog.json").write_text(CATALOG_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    write_json(ws.golden_bases_path, [golden])
+    guide = guide_for(golden, catalog, ("tagged_unknown_gene", "common_genes", []))
+    write_json(ws.plan_path, Plan(seed=1, guides=[guide]))
+    sections = {**golden.sections, "common_genes": golden.sections["common_genes"] + "\nDestaca <g>gene1</g>."}
+    reply = ws.file("replies/perturb", guide.guide_id, ".json")
+    reply.parent.mkdir(parents=True)
+    reply.write_text(reply_json(guide, sections, err_01_1={"excerpt": "Destaca <g>gene1</g>.", "entity": "gene1"}), encoding="utf-8")
+
+    main(["--root", str(tmp_path), "perturb-ingest"])
+    assert not ws.dataset_path.exists()
+
+    with pytest.raises(SystemExit):  # a mistyped id is reported, nothing is saved
+        main(["--root", str(tmp_path), "perturb-ingest", "--accept", "guide_01#zzzzzz"])
+    assert not ws.waivers_path.exists()
+
+    main(["--root", str(tmp_path), "perturb-ingest", "--accept-all", "guide_01"])
+    assert ws.dataset_path.exists() and json.loads(ws.waivers_path.read_text())["guide_01"]

@@ -56,6 +56,12 @@ class Workspace:
     def plan_path(self) -> Path:
         return self.work / "plan.json"
 
+    @property
+    def waivers_path(self) -> Path:
+        """Problems of the perturbed replies that the user accepted: {guide_id: {issue_id: message}}."""
+
+        return self.work / "waivers.json"
+
     def file(self, stage: str, name: str, suffix: str) -> Path:
         """work/<stage>/<name><suffix>. The parent directory is created when it is written."""
 

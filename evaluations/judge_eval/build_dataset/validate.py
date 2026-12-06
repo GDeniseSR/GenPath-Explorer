@@ -5,6 +5,7 @@ error; every error is visible where it must be; and the code checks of the proje
 ones of the pipeline) find exactly the code errors that were asked for and no others.
 """
 
+import hashlib
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -49,6 +50,12 @@ class Issue:
     message: str
     error_id: str | None = None
 
+    @property
+    def id(self) -> str:
+        """Short and stable: the same problem in the next reply has the same id (it is what `--accept` takes)."""
+
+        return hashlib.sha1(f"{self.error_id}|{self.message}".encode()).hexdigest()[:6]
+
     def __str__(self) -> str:
         return f"[{self.error_id}] {self.message}" if self.error_id else self.message
 
@@ -57,6 +64,7 @@ class Issue:
 class Validation:
     issues: list[Issue] = field(default_factory=list)
     case: DatasetCase | None = None
+    waived: list[Issue] = field(default_factory=list)  # Problems that the user accepted: they do not block.
 
     @property
     def ok(self) -> bool:
@@ -143,7 +151,10 @@ class _ExpectedCode:
 
 
 class GuideValidator:
-    def __init__(self, catalog: Catalog, golden: GoldenBase, guide: Guide) -> None:
+    def __init__(
+        self, catalog: Catalog, golden: GoldenBase, guide: Guide, waived: frozenset[str] = frozenset()
+    ) -> None:
+        self.waived, self.waived_issues = waived, []
         self.catalog, self.golden_base, self.guide = catalog, golden, guide
         self.facts: Facts = golden.typed_facts()
         self.known = KnownNames.from_facts(self.facts)
@@ -160,6 +171,11 @@ class GuideValidator:
     # ------------------------------------------------------------------ entry point
 
     def validate(self, reply_text: str) -> Validation:
+        validation = self._validate(reply_text)
+        validation.waived = self.waived_issues
+        return validation
+
+    def _validate(self, reply_text: str) -> Validation:
         try:
             reply = parse_reply(reply_text, PerturbationReply)
         except ReplyFormatError as error:
@@ -193,7 +209,9 @@ class GuideValidator:
     # ------------------------------------------------------------------ manifest
 
     def _issue(self, message: str, error_id: str | None = None) -> None:
-        self.issues.append(Issue(message, error_id))
+        issue = Issue(message, error_id)
+        # A waived problem is neither reported nor does it stop the later checks.
+        (self.waived_issues if issue.id in self.waived else self.issues).append(issue)
 
     def _check_manifest(self, reply: PerturbationReply) -> None:
         if (reply.guide_id, reply.base_id) != (self.guide.guide_id, self.guide.base_id):
