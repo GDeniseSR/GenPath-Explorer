@@ -9,8 +9,5 @@ wheels/
 # Virtual environments
 .venv
 
-.python-version
-.vscode
-
 /temporal_scripts
 /evaluations/judge_eval/work
