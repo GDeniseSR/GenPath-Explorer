@@ -87,8 +87,6 @@ def facts_hash(facts: Facts, settings: ExplanationSettings) -> str:
             config.CACHE_VERSION,
             generator,
             judge,
-            settings.max_corrections,
-            settings.use_fallback,
             facts,
         ],
         sort_keys=True,
