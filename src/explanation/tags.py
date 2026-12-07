@@ -38,8 +38,32 @@ _KIND_OF_TAG: dict[str, TagKind] = {tag: kind for kind, tag in TAG_NAMES.items()
 
 # A well-formed tag: no nesting, no line breaks.
 TAG_PATTERN = re.compile(rf"<({_ALTERNATION})>([^<>\n]*)</\1>")
-# Any opening or closing tag, even a broken one (attributes included: the final text has them).
-TAG_TOKEN_PATTERN = re.compile(rf"</?(?:{_ALTERNATION})\b[^<>\n]*>")
+
+# Attributes inside an opening tag: requires `name=value` so prose after an unclosed
+# `<pw` is never treated as attributes.
+_ATTRS = r"""(?:\s+[a-zA-Z_][\w:-]*\s*=\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s"'<>\n]+))*"""
+
+# A well-formed tag: no nesting, no line breaks. Used downstream after normalize_tags().
+TAG_PATTERN = re.compile(rf"<({_ALTERNATION})>([^<>\n]*)</\1>")
+
+# Used only by normalize_tags(): also matches paired tags with stray attributes on the
+# opening tag or a missing '>' on the closing tag (</pw followed by space/punct/EOF/<).
+_RAW_TAG_PATTERN = re.compile(
+    rf"<({_ALTERNATION})({_ATTRS}\s*)>([^<>\n]*)(</\1\s*>|</\1(?![\w-]))"
+)
+
+# Any known opening or closing tag token, including attributes or a missing '>'.
+TAG_TOKEN_PATTERN = re.compile(rf"</?(?:{_ALTERNATION})(?![\w-])(?:{_ATTRS}\s*/?>)?")
+
+# Line-break tags emitted by models are turned into spaces/newlines instead of gluing words.
+BR_PATTERN = re.compile(r"<br\s*/?>", re.IGNORECASE)
+
+# Unrequested XML/HTML-like tags (<v>, </v>, <pathway>, <span class="...">) or broken
+# closing tags (</v ). Starts with < + letter so math like "p < 0.05" or "a < b" is untouched.
+EXTRA_TAG_PATTERN = re.compile(
+    rf"</?[a-zA-Z][a-zA-Z0-9_-]*(?![\w-]){_ATTRS}\s*/?>|</[a-zA-Z][a-zA-Z0-9_-]*(?![\w-])"
+)
+
 # Something shaped like a pathway id (HALLMARK_FOO_BAR). Used only to count, in the trace, the ones
 # that the model wrote without tags and that are not in the facts: the checks cannot see them.
 ID_SHAPED_PATTERN = re.compile(rf"(?<![\w-])(?:{COLLECTION_PREFIXES})_[A-Z0-9]+(?:_[A-Z0-9]+)*(?![\w-])")
@@ -68,7 +92,8 @@ def cell_type_tag(name: str) -> str:
 @cache
 def _token_pattern(kinds: tuple[TagKind, ...]) -> re.Pattern[str]:
     names = "|".join(TAG_NAMES[kind] for kind in kinds)
-    return re.compile(rf"</?(?:{names})\b[^<>\n]*>")
+    return re.compile(rf"</?(?:{names})(?![\w-])(?:{_ATTRS}\s*/?>)?")
+
 
 def strip_tags(text: str, kinds: Iterable[TagKind] | None = None) -> str:
     """The text without tags, for whoever must not see them (the judge).
@@ -157,6 +182,7 @@ class TagReport:
     def __init__(self) -> None:
         self.counts: Counter[tuple[str, str]] = Counter()
         self.malformed = 0
+        self.extra_tags: list[str] = []
         self.untagged_unknown_ids: list[str] = []
 
     def add(self, kind: TagKind, outcome: str) -> None:
@@ -171,6 +197,10 @@ class TagReport:
 
         return {
             "all": {**block(KINDS), "malformed": self.malformed},
+            "extra_tags": {
+                "count": len(self.extra_tags),
+                "examples": sorted(set(self.extra_tags))[:MAX_LISTED_UNTAGGED],
+            },
             "untagged_unknown_ids": {
                 "count": len(self.untagged_unknown_ids),
                 "examples": sorted(set(self.untagged_unknown_ids))[:MAX_LISTED_UNTAGGED],
@@ -198,7 +228,14 @@ def _bare_name_pattern(known: KnownNames) -> tuple[re.Pattern[str] | None, dict[
     return pattern, kind_of
 
 
-def _fix_tag(known: KnownNames, kind: TagKind, name: str, report: TagReport) -> str | None:
+def _fix_tag(
+    known: KnownNames,
+    kind: TagKind,
+    name: str,
+    report: TagReport,
+    *,
+    malformed: bool = False,
+) -> str | None:
     """The tag as it must be, or None if the tag is empty."""
 
     name = " ".join(name.split())
@@ -206,8 +243,11 @@ def _fix_tag(known: KnownNames, kind: TagKind, name: str, report: TagReport) -> 
         report.malformed += 1
         return None
 
+    if malformed:
+        report.malformed += 1
+
     if name in known.of(kind):
-        report.add(kind, "ok")
+        report.add(kind, "repaired" if malformed else "ok")
         return tag(kind, name)
 
     if (fixed := _repair(known, kind, name)) is not None:
@@ -229,11 +269,21 @@ def _fix_tag(known: KnownNames, kind: TagKind, name: str, report: TagReport) -> 
 
 
 def _fix_untagged(known: KnownNames, text: str, report: TagReport) -> str:
-    """The text between tags: stray tags out, known bare names tagged."""
+    """The text between tags: stray/extra tags out, known bare names tagged."""
 
     stray = TAG_TOKEN_PATTERN.findall(text)
     report.malformed += len(stray)
     text = TAG_TOKEN_PATTERN.sub("", text)
+
+    br_tags = BR_PATTERN.findall(text)
+    if br_tags:
+        report.extra_tags.extend(br_tags)
+        text = BR_PATTERN.sub(" ", text)
+
+    extra = EXTRA_TAG_PATTERN.findall(text)
+    if extra:
+        report.extra_tags.extend(extra)
+        text = EXTRA_TAG_PATTERN.sub("", text)
 
     # The known ones are tagged below. Only counted: no error comes from this.
     report.untagged_unknown_ids += [
@@ -258,9 +308,21 @@ def normalize_tags(known: KnownNames, text: str, report: TagReport) -> str:
     parts: list[str] = []
     position = 0
 
-    for match in TAG_PATTERN.finditer(text):
+    for match in _RAW_TAG_PATTERN.finditer(text):
         parts.append(_fix_untagged(known, text[position:match.start()], report))
-        parts.append(_fix_tag(known, _KIND_OF_TAG[match.group(1)], match.group(2), report) or "")
+        open_extra = match.group(2)
+        close_tok = match.group(4)
+        malformed = bool(open_extra) or not close_tok.endswith(">")
+        parts.append(
+            _fix_tag(
+                known,
+                _KIND_OF_TAG[match.group(1)],
+                match.group(3),
+                report,
+                malformed=malformed,
+            )
+            or ""
+        )
         position = match.end()
 
     parts.append(_fix_untagged(known, text[position:], report))
@@ -306,5 +368,6 @@ def trace_summary(reports: list[dict]) -> dict[str, float | int | None]:
         **{f"tag_clean_rate_{kind}": first[kind]["clean_rate"] for kind in KINDS},
         "tag_clean_rate_avg": round(sum(rates) / len(rates), 3) if rates else None,
         "tag_untagged_unknown_ids": first["untagged_unknown_ids"]["count"],
+        "tag_extra_tags": first.get("extra_tags", {}).get("count", 0),
         "tag_malformed": first["all"]["malformed"],
     }

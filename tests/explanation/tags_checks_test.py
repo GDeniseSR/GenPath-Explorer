@@ -49,9 +49,11 @@ def test_normalize_tags_does_not_repair_ambiguous_near_miss():
 
 
 def test_trace_summary_keeps_first_clean_rate_and_averages():
-    r1 = {"all": {"clean_rate": 0.5, "malformed": 2}, "untagged_unknown_ids": {"count": 1},
+    r1 = {"all": {"clean_rate": 0.5, "malformed": 2}, "extra_tags": {"count": 3},
+          "untagged_unknown_ids": {"count": 1},
           "pathway": {"clean_rate": 0.5}, "cell_type": {"clean_rate": 0.0}, "gene": {"clean_rate": 1.0}}
-    r2 = {"all": {"clean_rate": 1.0, "malformed": 0}, "untagged_unknown_ids": {"count": 0},
+    r2 = {"all": {"clean_rate": 1.0, "malformed": 0}, "extra_tags": {"count": 0},
+          "untagged_unknown_ids": {"count": 0},
           "pathway": {"clean_rate": 1.0}, "cell_type": {"clean_rate": 1.0}, "gene": {"clean_rate": 1.0}}
     assert trace_summary([r1, r2]) == {
         "tag_clean_rate": 0.5,
@@ -60,6 +62,7 @@ def test_trace_summary_keeps_first_clean_rate_and_averages():
         "tag_clean_rate_gene": 1.0,
         "tag_clean_rate_avg": 0.75,
         "tag_untagged_unknown_ids": 1,
+        "tag_extra_tags": 3,
         "tag_malformed": 2,
     }
 
