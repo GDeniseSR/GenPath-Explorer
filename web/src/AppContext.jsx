@@ -217,6 +217,15 @@ export function AppProvider({ children }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Al cambiar a otro dataset la ficha de gen abierta ya no corresponde (el gen puede no existir en el nuevo)
+  const lastDs = useRef(null);
+  useEffect(() => {
+    if (ds == null) return;
+    if (lastDs.current != null && lastDs.current !== ds && viewRef.current.gene) go({ gene: null, geneAll: false }, { replace: true });
+    lastDs.current = ds;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ds]);
+
   const goTab = useCallback(
     (tab) => {
       go({ tab });

@@ -55,6 +55,10 @@ function DatasetsCard() {
   const { data, toast } = useApp();
   const confirm = useConfirm();
   const [editing, setEditing] = useState(null); // { id, name, description }
+  // Si el dataset que se editaba desaparece (borrado, o borrados todos), se cierra la edicion
+  useEffect(() => {
+    if (editing && !data.datasets.some((d) => d.dataset_id === editing.id)) setEditing(null);
+  }, [data.datasets, editing]);
 
   async function save() {
     try {
@@ -157,9 +161,17 @@ function UploadCard() {
   const [desc, setDesc] = useState("");
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
-  const [res, setRes] = useState(null); // { kind, text, files }
+  // { kind, text, files, datasetId, version }. datasetId/version ligan el resultado a los datos sobre los
+  // que se subio: si se cambia o borra el dataset, o se corrigen/quitan archivos, el aviso ya no corresponde.
+  const [res, setRes] = useState(null);
   const canAdd = data.activeId != null;
   const effMode = mode === "add" && canAdd ? "add" : "new";
+
+  // El resultado de una subida solo vale para el dataset y la version de datos sobre los que se hizo.
+  // (Sin dataset_id, por ejemplo cuando ningun archivo se pudo leer, no hay nada con lo que compararlo.)
+  useEffect(() => {
+    setRes((r) => (r && r.datasetId != null && (r.datasetId !== data.activeId || r.version !== data.version) ? null : r));
+  }, [data.activeId, data.version]);
 
   // soltar un archivo fuera de la zona no debe abrirlo en el navegador
   useEffect(() => {
@@ -200,6 +212,8 @@ function UploadCard() {
           (bad.length ? `, ${bad.length} con errores.` : ".") +
           (saved.length && !bad.length ? " Revisa el tipo celular, la colección y las columnas detectadas." : ""),
         files: out.files,
+        datasetId: out.dataset_id,
+        version: out.data_version,
       });
       if (effMode === "new" && out.dataset_id != null) {
         setName("");
@@ -320,7 +334,8 @@ function FilesCard() {
     return m;
   }, [cq.data]);
   const currentFor = (f) => files.find((x) => x.is_current && x.cell_type === f.cell_type && x.collection === f.collection);
-  const empties = files.filter((f) => f.status === "error" && f.error && f.error.code === "empty_file").map((f) => f.cell_type);
+  // Solo avisa si no hay otro archivo valido que se este usando para ese tipo y coleccion
+  const empties = [...new Set(files.filter((f) => f.status === "error" && f.error && f.error.code === "empty_file" && !currentFor(f)).map((f) => f.cell_type))];
 
   async function run(fn) {
     try {
