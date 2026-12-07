@@ -1,11 +1,19 @@
 """The sections of an explanation and everything about them that is written by code."""
 
+import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from typing import Literal, get_args
 
 from src.explanation.config import MAX_PATHWAYS
 from src.explanation.facts import Facts, PathwayFacts
-from src.explanation.tags import cell_type_tag, gene_tag, pathway_tag, strip_tags
+from src.explanation.tags import (
+    TAG_NAMES,
+    cell_type_tag,
+    gene_tag,
+    pathway_tag,
+    strip_tags,
+)
 
 Section = Literal["summary", "similarities", "differences", "common_genes"]
 
@@ -65,8 +73,40 @@ def describe_section(facts: Facts, section: Section) -> list[str]:
             return _describe_common_genes(facts) + _describe_recurring_genes(facts)
 
 
+PATHWAY_TAG_PATTERN = re.compile(rf"<{TAG_NAMES['pathway']}>([^<>\n]*)</{TAG_NAMES['pathway']}>")
+PATHWAY_ALIAS_PATTERN = re.compile(r"\[P(\d+)\]")
+
+
 def describe_for_judge(facts: Facts) -> list[str]:
-    """Compact facts for the judge, without NES or p-values (verified by code) and without tags."""
+    """Compact facts for the judge, without NES or p-values (verified by code) and without tags.
+
+    The pathways keep their full names everywhere the judge checks associations (same direction,
+    differences, common genes). Only the recurring genes, which repeat the same long names for
+    every gene and cell type, cite them by alias ("[P3]"), defined once in a legend line just before.
+    The aliases follow the order of facts["pathways"], so restore_pathway_aliases can turn them
+    back into names. No fact is dropped: only the repetition of the long names.
+    """
+
+    aliases = {
+        pathway["pathway_id"]: f"[P{index}]"
+        for index, pathway in enumerate(facts["pathways"], start=1)
+    }
+    recurring = [_alias_pathways(line, aliases) for line in _describe_recurring_genes(facts)]
+
+    # Only the pathways that the recurring genes mention need a definition.
+    used = sorted(
+        {int(match) for line in recurring for match in PATHWAY_ALIAS_PATTERN.findall(line)}
+    )
+    ids = [pathway["pathway_id"] for pathway in facts["pathways"]]
+    legend = (
+        [
+            "Alias de rutas (usados solo en los genes recurrentes): "
+            + "; ".join(f"[P{index}] = {strip_tags(pathway_tag(ids[index - 1]))}" for index in used)
+            + "."
+        ]
+        if used
+        else []
+    )
 
     return [
         strip_tags(line)
@@ -76,9 +116,32 @@ def describe_for_judge(facts: Facts) -> list[str]:
             *_describe_same_pathways(facts, include_stats=False),
             *_describe_difference_pathways(facts, include_stats=False),
             *_describe_common_genes(facts),
-            *_describe_recurring_genes(facts),
+            *legend,
+            *recurring,
         )
     ]
+
+
+def _alias_pathways(line: str, aliases: dict[str, str]) -> str:
+    def replace(match: re.Match[str]) -> str:
+        return aliases.get(match.group(1), match.group(1))
+
+    return PATHWAY_TAG_PATTERN.sub(replace, line)
+
+
+def restore_pathway_aliases(text: str, pathway_ids: Iterable[str]) -> str:
+    """Replaces the [P3] aliases that the judge may copy into its messages with the pathway ids.
+
+    pathway_ids must be in the order of facts["pathways"]. An unknown alias is left as it is.
+    """
+
+    ids = list(pathway_ids)
+
+    def replace(match: re.Match[str]) -> str:
+        index = int(match.group(1))
+        return ids[index - 1] if 1 <= index <= len(ids) else match.group(0)
+
+    return PATHWAY_ALIAS_PATTERN.sub(replace, text)
 
 
 def _fallback_text(facts: Facts, section: Section) -> str:

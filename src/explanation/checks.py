@@ -13,7 +13,7 @@ from src.api.models.explanation_models import (
 from src.explanation.excerpts import locate_excerpt
 from src.explanation.facts import Facts
 from src.explanation.schemas import JudgeReport
-from src.explanation.sections import Section, pattern_counts
+from src.explanation.sections import Section, pattern_counts, restore_pathway_aliases
 from src.explanation.tags import (
     TAG_PATTERN,
     TAG_TOKEN_PATTERN,
@@ -110,13 +110,20 @@ def errors_from_judge(
     The judge reads the pathways without their collection prefix, so its messages say E2F_TARGETS:
     with pathway_ids the full ids are restored, which are the names that the generator and the
     interface know. (Excerpts need nothing: locate_excerpt ignores the prefixes on both sides.)
+    The facts of the judge abbreviate repeated pathways as [P3] (see describe_for_judge): if it
+    copies one into a message, it is replaced with the id. pathway_ids is in the order of
+    facts["pathways"].
     """
     errors = []
     pathway_ids = list(pathway_ids)
 
     for finding in report.findings:
         finding = finding.model_copy(
-            update={"message": restore_collection_prefixes(finding.message, pathway_ids)}
+            update={
+                "message": restore_pathway_aliases(
+                    restore_collection_prefixes(finding.message, pathway_ids), pathway_ids
+                )
+            }
         )
         if finding.check == "completeness":
             errors.append(_error("minor", finding.check, finding.message, None, finding.section))

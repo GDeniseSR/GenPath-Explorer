@@ -77,7 +77,7 @@ SECTION_OUTPUT_TOKENS: dict[str, int] = {
 FULL_OUTPUT_TOKENS = 3200
 
 # Output token cap (including reasoning tokens) for the judge review call.
-JUDGE_OUTPUT_TOKENS = 4000
+JUDGE_OUTPUT_TOKENS = 2500
 
 # Maximum number of body sections generated concurrently in by-section mode (1 = sequential).
 MAX_PARALLEL_CALLS = 3

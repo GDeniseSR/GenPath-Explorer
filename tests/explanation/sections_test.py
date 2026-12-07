@@ -4,7 +4,13 @@ from langchain_core.messages import AIMessage
 from src.api.models.explanation_models import ExplanationResponse
 from src.explanation.chat_models import InvalidOutputError
 from src.explanation.section_writer import read_marked_sections, strip_leading_titles
-from src.explanation.sections import complete_sections, limitations_text, render_text
+from src.explanation.sections import (
+    complete_sections,
+    describe_for_judge,
+    limitations_text,
+    render_text,
+    restore_pathway_aliases,
+)
 from src.explanation.tags import strip_tags
 from src.pathway_names import prettify_pathways, pretty_pathway
 from tests.explanation.graph_test import sample_facts
@@ -106,3 +112,39 @@ def test_final_text_and_excerpts_are_readable_but_checks_saw_raw_ids():
     )  # ...shown readable and present in both text and its section.
     assert final.facts["pathways"][0]["pathway_id"] == "HALLMARK_P53_PATHWAY"
     
+
+def test_judge_facts_keep_full_names_except_in_recurring_genes():
+    facts = sample_facts()
+    facts["recurring_genes"][0]["appears_in"] = {"Fibroblasts": ["HALLMARK_P53_PATHWAY", "HALLMARK_HYPOXIA"]}
+
+    lines = describe_for_judge(facts)
+    text = "\n".join(lines)
+    [legend] = [line for line in lines if line.startswith("Alias de rutas")]
+    [recurring] = [line for line in lines if line.startswith("TP53: aparece")]
+
+    assert "[P1] = HALLMARK_P53_PATHWAY" in legend and "[P2] = HALLMARK_HYPOXIA" in legend
+    assert "en Fibroblasts: [P1], [P2]" in recurring  # Aliases only here...
+    assert "HALLMARK_" not in recurring
+    # ...and full names everywhere else: its pathway line, the common genes line (only P53 has one), the legend.
+    assert text.count("HALLMARK_P53_PATHWAY") == 3
+    assert text.count("HALLMARK_HYPOXIA") == 2
+    assert "<" not in text  # No tags.
+
+
+def test_judge_facts_lose_no_pathway_gene_or_cell_type():
+    facts = sample_facts()
+    text = "\n".join(describe_for_judge(facts))
+
+    for pathway in facts["pathways"]:
+        assert pathway["pathway_id"] in text
+        for entry in pathway["cell_types"]:
+            assert entry["name"] in text
+    assert "TP53" in text
+
+
+def test_restore_pathway_aliases_uses_the_order_of_the_facts():
+    ids = ["HALLMARK_P53_PATHWAY", "HALLMARK_HYPOXIA"]
+
+    assert restore_pathway_aliases("[P2] contradice a [P1]; [P9] no existe.", ids) == (
+        "HALLMARK_HYPOXIA contradice a HALLMARK_P53_PATHWAY; [P9] no existe."
+    )

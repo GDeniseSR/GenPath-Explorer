@@ -114,6 +114,7 @@ SECTION_TASKS: dict[Section, str] = {
 
 JUDGE_RULES = """\
 Revisas una explicación de resultados GSEA comparándola con los datos. Solo los datos son válidos.
+En los genes recurrentes, las rutas se citan con un alias entre corchetes (por ejemplo "[P3]") definido en la línea "Alias de rutas". La explicación usa siempre los nombres completos. En "message" escribe siempre el nombre completo de la ruta, nunca el alias.
 Los datos omiten intencionadamente las cifras de NES (y p-valores), ya que se verifican aparte por código: NO marques como error la presencia, ausencia ni el valor exacto de cifras de NES.
 Busca:
 - groundedness: afirmaciones que los datos no respaldan (ignora los valores numéricos de NES).

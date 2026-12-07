@@ -109,12 +109,12 @@ Los datos del usuario (base de datos, registros, ajustes) están en la carpeta d
 
 | Nombre | Rol | Correo de Contacto |
 | ----- | ----- | ----- |
-| *Carla Piñeiro Santamaría* | Frontend Dev | carla.pineiro.santamaria@rai.usc.es |
-| *Gael Denise Soto Rodríguez* | AI Engineer | gaeldenise.soto@rai.usc.es |
+| *Carla Piñeiro Santamaría* | Frontend Dev | <carla.pineiro.santamaria@rai.usc.es> |
+| *Gael Denise Soto Rodríguez* | AI Engineer | <gaeldenise.soto@rai.usc.es> |
 
 ### Otros participantes
 
 | Nombre | Rol | Correo de Contacto |
 | ----- | ----- | ----- |
-| *Clara Álvarez Rodríguez* | Coordinación de reuniones, documentación y test de usuario | clara.alvarez0@rai.usc.es |
-| *Daniel Souto Pazó* | Documentación y test de usuario | daniel.souto.pazo@rai.usc.es |
+| *Clara Álvarez Rodríguez* | Coordinación de reuniones, documentación y test de usuario | <clara.alvarez0@rai.usc.es> |
+| *Daniel Souto Pazó* | Documentación y test de usuario | <daniel.souto.pazo@rai.usc.es> |

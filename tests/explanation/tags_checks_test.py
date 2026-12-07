@@ -162,3 +162,14 @@ def test_normalize_tags_removes_broken_and_extra_tags_without_eating_prose():
     # Prose with < and > is never swallowed by an unfinished tag.
     assert fix("p <0.05, NES > 2: <pw>HALLMARK_X</pw></pw y a -> b") == "p <0.05, NES > 2: <pw>HALLMARK_X</pw> y a -> b"
     assert fix("x<y y a <b and c> d") == "x<y y a <b and c> d"
+
+def test_judge_messages_get_their_pathway_aliases_back():
+    ids = ["HALLMARK_E2F_TARGETS", "HALLMARK_HYPOXIA"]
+    report = JudgeReport(findings=[JudgeFinding(
+        section="differences", excerpt=None, message="[P2] aparece como suprimida pero [P1] no.",
+        check="consistency", severity="serious",
+    )])
+
+    [err] = errors_from_judge(report, {"differences": "Texto."}, ids)
+
+    assert err.message == "HALLMARK_HYPOXIA aparece como suprimida pero HALLMARK_E2F_TARGETS no."
