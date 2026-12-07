@@ -37,7 +37,7 @@ from src.explanation.schemas import JudgeFinding, JudgeReport
 
 ENV_API_KEYS = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "groq": ("GROQ_API_KEY",)}
 RETRIED_KINDS = ("rate_limit", "unavailable")  # Provider problems that say nothing about the judge.
-DEFAULT_TIMEOUT_SECONDS = 90.0
+DEFAULT_TIMEOUT_SECONDS = 120.0
 
 
 # ------------------------------------------------------------------ models and keys

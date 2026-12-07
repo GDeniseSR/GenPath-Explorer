@@ -233,7 +233,9 @@ def _judge(state: ExplanationState, runtime: NodeRuntime, trace: Span) -> dict:
     return {
         "judge_used": True,
         "judge_timed_out": False,
-        "judge_errors": errors_from_judge(report, sections),
+        "judge_errors": errors_from_judge(
+            report, sections, [pathway["pathway_id"] for pathway in state["facts"]["pathways"]]
+        ),
         "fallbacks": fallbacks,
     }
 

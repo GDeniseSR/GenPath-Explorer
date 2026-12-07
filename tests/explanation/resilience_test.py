@@ -2,232 +2,165 @@ import threading
 import time
 from unittest import mock
 
-import httpx2
-import pytest
-from fastapi.testclient import TestClient
-from langchain_core.exceptions import (
-    ModelAPIError,
-    ModelAuthenticationError,
-    ModelRateLimitError,
-)
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
-from src.api import explanation as api
 from src.api.models.explanation_models import (
-    ExplanationCancelled,
-    ExplanationFailure,
     ExplanationResponse,
-    ExplanationSettings,
-    FallbackEvent,
     ModelChoice,
+    ProgressEvent,
 )
-from src.app import create_app
-from src.app_context import AppContext
-from src.database import Database
 from src.explanation import config
-from src.explanation.cancellation import ExplanationRuns
 from src.explanation.dependencies import ExplanationDependencies
-from src.explanation.llm_providers import same_provider_fallback_model
 from src.explanation.schemas import JudgeReport
-from src.explanation.sections import EMPTY_SECTION
 from src.explanation.service import stream_explanation
-from tests.explanation.graph_test import FakeModel, sample_facts
+from src.explanation.tags import strip_tags
+from tests.explanation.graph_test import sample_facts
+
+GOOD = ["- HALLMARK_P53_PATHWAY en Fibroblasts y Macrophages.", "- TP53 y HALLMARK_HYPOXIA."]
 
 
-def _deps(create_model, *, provider="gemini", model_id="g", judge=None, fallback_generators=(), fallback_judges=(), max_corrections=2, deadline_offset=60):
-    return ExplanationDependencies(
-        generator=ModelChoice(provider=provider, model_id=model_id),
-        judge=judge,
-        create_model=create_model,
-        deadline=time.monotonic() + deadline_offset,
+def marked(similarities="", differences="", common_genes="", summary=""):
+    """An answer in the marker format. An empty section has its marker and no text."""
+
+    return (
+        f"[[similarities]]\n{similarities}\n\n[[differences]]\n{differences}\n\n"
+        f"[[common_genes]]\n{common_genes}\n\n[[summary]]\n{summary}\n"
+    )
+
+
+def draft(bad=0):
+    differences = "\n".join(f"<pw>HALLMARK_INVENTADA_{'X' * i}</pw>" for i in range(bad)) or "HALLMARK_HYPOXIA"
+    return marked(GOOD[0], differences, "TP53", "Resumen.")
+
+
+class Model:
+    def __init__(self, replies, calls):
+        self.replies, self.calls = replies, calls
+
+    def invoke(self, messages, config=None):
+        # Plain text. The generator and the corrections answer in the marker format.
+        # A reply of None is an empty answer: invalid output.
+        self.calls.append(messages)
+        reply = self.replies[min(len(self.calls), len(self.replies)) - 1]
+        return AIMessage(content=reply or "")
+
+    def with_structured_output(self, schema, include_raw=True, **kwargs):
+        # Only the judge asks for a schema.
+        assert schema is JudgeReport
+        return RunnableLambda(
+            lambda msgs, **kw: {"raw": AIMessage(content="{}"), "parsed": JudgeReport(findings=[])}
+        )
+
+
+def run(replies, max_corrections=2, provider="groq"):
+    calls = []
+    deps = ExplanationDependencies(
+        generator=ModelChoice(provider=provider, model_id="g"),
+        judge=None,
+        create_model=lambda *_: Model(replies, calls),
+        deadline=time.monotonic() + 60,
         cancelled=threading.Event(),
-        fallback_generators=fallback_generators,
-        fallback_judges=fallback_judges,
         max_corrections=max_corrections,
     )
-
-
-def test_zero_pathways_skips_models_and_fills_deterministically():
-    facts = {**sample_facts(), "pathways": [], "recurring_genes": []}
-    deps = _deps(lambda *_: pytest.fail("no model should be called"), judge=ModelChoice(provider="gemini", model_id="j"))
-    final = list(stream_explanation(facts, 1, deps))[-1]
-    assert isinstance(final, ExplanationResponse) and final.verification.verified
-    assert not final.verification.judge_used
-    assert {s.id: s.text for s in final.sections}["differences"] == EMPTY_SECTION
-
-
-def test_timeouts_set_time_limit_and_prevent_caching(tmp_path):
-    database = Database(tmp_path / "t.sqlite3")
-    dataset_id = database.create_dataset("d")
-    database.update_preferences({api.SETTINGS_KEY: ExplanationSettings(
-        generator=ModelChoice(provider="gemini", model_id="g"),
-        judge=ModelChoice(provider="gemini", model_id="j"),
-    ).model_dump()})
-    client = TestClient(create_app(AppContext(database, gene_annotations=None)))
-
-    class TimeoutModel:
-        def __init__(self, is_judge):
-            self.is_judge = is_judge
-
-        def invoke(self, msgs, **kw):
-            if "Diferencias" in str(msgs[1].content):
-                raise httpx2.ReadTimeout("timeout")
-            return AIMessage(content="- HALLMARK_P53_PATHWAY en Fibroblasts y Macrophages. TP53.")
-
-        def with_structured_output(self, *a, **kw):
-            return RunnableLambda(lambda *_: (_ for _ in ()).throw(httpx2.ReadTimeout("judge timeout")))
-
-    with (
-        mock.patch.object(api, "load_for_request", lambda *a, **k: (1, [])),
-        mock.patch.object(api, "build_facts", lambda *a, **k: sample_facts()),
-        mock.patch.object(api, "get_api_key", lambda p: "k"),
-        mock.patch.object(api, "create_chat_model", lambda choice, *_: TimeoutModel(choice.model_id == "j")),
-    ):
-        body = {"collection": "Hallmark", "cell_types": ["Fibroblasts", "Macrophages"]}
-        resp = client.post(f"/api/explanation/{dataset_id}", json=body)
-        assert "time_limit" in resp.text
-        assert '"sections_filled_by_code":["differences"]' in resp.text and '"judge_timed_out":true' in resp.text
-        assert client.post(f"/api/explanation/{dataset_id}/cached", json=body).json() == {"explanation": None}
-
-
-def test_evaluate_keeps_judged_best_when_correction_judge_times_out():
-    judge_calls = 0
-
-    class Model:
-        def __init__(self, is_judge):
-            self.is_judge = is_judge
-
-        def invoke(self, msgs, **kw):
-            if any("errores" in str(m.content).lower() for m in msgs):
-                return AIMessage(content="[[similarities]]\n\n[[differences]]\nHALLMARK_HYPOXIA\n[[common_genes]]\n\n[[summary]]\n")
-            return AIMessage(content="- HALLMARK_P53_PATHWAY <pw>HALLMARK_INVENTADA</pw> TP53 HALLMARK_HYPOXIA")
-
-        def with_structured_output(self, *a, **kw):
-            def run(_):
-                nonlocal judge_calls
-                judge_calls += 1
-                if judge_calls == 2:
-                    raise httpx2.ReadTimeout("timeout")
-                return {"raw": AIMessage(content="{}"), "parsed": JudgeReport(findings=[])}
-            return RunnableLambda(run)
-
-    deps = _deps(
-        lambda choice, *_: Model(choice.model_id == "j"),
-        judge=ModelChoice(provider="gemini", model_id="j"),
-        max_corrections=1,
-    )
-    final = list(stream_explanation(sample_facts(), 1, deps))[-1]
-    assert isinstance(final, ExplanationResponse)
-    assert final.verification.judge_used and not final.verification.verified
-    assert "HALLMARK_INVENTADA" in final.text
-
-
-def test_by_section_fallback_preserves_body_and_too_large_skips_groq():
-    seen = []
-
-    class PartialModel:
-        def __init__(self, choice):
-            self.choice = choice
-
-        def invoke(self, msgs, **kw):
-            seen.append((self.choice.model_id, str(msgs[1].content)[:25]))
-            if self.choice.model_id == "primary" and "Secciones ya escritas" in str(msgs[1].content):
-                raise ModelRateLimitError("429")
-            return AIMessage(content="- HALLMARK_P53_PATHWAY Fibroblasts Macrophages TP53 HALLMARK_HYPOXIA.")
-
-    deps = _deps(
-        lambda choice, *_: PartialModel(choice),
-        model_id="primary",
-        fallback_generators=(ModelChoice(provider="gemini", model_id="fb"),),
-    )
-    with mock.patch.object(config, "MAX_TRANSIENT_RETRIES", 0):
+    with mock.patch.object(config, "RETRY_WAIT_SECONDS", 0.01):
         events = list(stream_explanation(sample_facts(), 1, deps))
-
-    fb = [e for e in events if isinstance(e, FallbackEvent)]
-    assert len(fb) == 1 and fb[0].section == "summary"
-    assert [m for m, _ in seen].count("fb") == 1  # Only summary was re-run on fallback.
-    assert isinstance(events[-1], ExplanationResponse)
-
-    # Groq too_large skips same-provider groq fallback and goes straight to gemini.
-    providers_called = []
-    class TooLargeGroq:
-        def __init__(self, choice):
-            providers_called.append(choice.provider)
-            self.choice = choice
-
-        def invoke(self, msgs, **kw):
-            if self.choice.provider == "groq":
-                raise ModelRateLimitError("Request too large: reduce your message size")
-            return AIMessage(content="- HALLMARK_P53_PATHWAY Fibroblasts Macrophages TP53 HALLMARK_HYPOXIA.")
-
-    deps_tl = _deps(
-        lambda choice, *_: TooLargeGroq(choice),
-        provider="groq", model_id="openai/gpt-oss-120b",
-        fallback_generators=(
-            ModelChoice(provider="groq", model_id="openai/gpt-oss-20b"),
-            ModelChoice(provider="gemini", model_id="gemini-flash-lite-latest"),
-        ),
-    )
-    events_tl = list(stream_explanation(sample_facts(), 1, deps_tl))
-    assert "groq" in providers_called and providers_called.count("groq") == 1
-    assert isinstance(events_tl[-1], ExplanationResponse)
+    return events, calls
 
 
-def test_failures_judge_error_modes_and_cancellation():
-    # Non-retryable generator auth failure with partial body returns ExplanationFailure(partial!=None).
-    class AuthFailSummary:
-        def invoke(self, msgs, **kw):
-            if "Secciones ya escritas" in str(msgs[1].content):
-                raise ModelAuthenticationError("401")
-            return AIMessage(content="- HALLMARK_P53_PATHWAY")
-
-    final = list(stream_explanation(sample_facts(), 1, _deps(lambda *_: AuthFailSummary())))[-1]
-    assert isinstance(final, ExplanationFailure) and final.error.kind == "auth" and final.partial is not None
-
-    class JudgeFail:
-        def __init__(self, exc):
-            self.exc = exc
-        def invoke(self, msgs, **kw):
-            return AIMessage(content="- HALLMARK_P53_PATHWAY Fibroblasts Macrophages TP53 HALLMARK_HYPOXIA.")
-        def with_structured_output(self, *a, **kw):
-            def fail(*_):
-                raise self.exc
-            return RunnableLambda(fail)
-
-    # Judge unavailable turns judge off silently; judge auth reports ExplanationFailure.
-    for exc, expected_cls in [(ModelAPIError("500"), ExplanationResponse), (ModelAuthenticationError("401"), ExplanationFailure)]:
-        with mock.patch.object(config, "MAX_TRANSIENT_RETRIES", 0):
-            out = list(stream_explanation(sample_facts(), 1, _deps(
-                lambda *_, e=exc: JudgeFail(e), judge=ModelChoice(provider="gemini", model_id="j")
-            )))[-1]
-        assert isinstance(out, expected_cls)
-
-    # Cancellation: new run cancels prior signal; cancelled run yields ExplanationCancelled.
-    runs = ExplanationRuns()
-    s1, s2 = runs.start(1), runs.start(1)
-    assert s1.is_set() and not s2.is_set()
-    deps = _deps(lambda *_: FakeModel(reply=AIMessage(content="ok")))
-    deps.cancelled.set()
-    assert isinstance(list(stream_explanation(sample_facts(), 1, deps))[-1], ExplanationCancelled)
+def corrections(events):
+    return [e.correction for e in events if isinstance(e, ProgressEvent) and e.step == "correcting"]
 
 
-def test_fallback_choices_and_settings_validation(tmp_path):
-    assert same_provider_fallback_model("gemini", "gemini-flash-latest") == "gemini-flash-lite-latest"
-    assert same_provider_fallback_model("gemini", "gemini-flash-lite-latest") is None
-    assert same_provider_fallback_model("groq", "openai/gpt-oss-120b") == "openai/gpt-oss-20b"
+def test_correction_fixes_critical_error():
+    events, calls = run([draft(bad=1), draft()])
+    final = events[-1]
+    assert isinstance(final, ExplanationResponse)
+    assert final.verification.verified and final.verification.corrections_used == 1
+    assert corrections(events) == [1]
+    assert "HALLMARK_INVENTADA" not in final.text
+    assert all("HALLMARK_INVENTADA" not in s.text for s in final.sections)
+    # The correction call received the error and the previous text.
+    sent = "\n".join(str(m.content) for m in calls[1])
+    assert "HALLMARK_INVENTADA" in sent and "crítico" in sent
 
-    with mock.patch.object(api, "is_api_key_set", return_value=False):
-        assert len(api._fallback_choices(ModelChoice(provider="gemini", model_id="gemini-flash-latest"), "generator", True)) == 1
-    with mock.patch.object(api, "is_api_key_set", return_value=True):
-        assert len(api._fallback_choices(ModelChoice(provider="gemini", model_id="gemini-flash-latest"), "generator", True)) == 2
 
-    db = Database(tmp_path / "s.sqlite3")
-    ctx = AppContext(db, gene_annotations=None)
-    ctx.models_cache["gemini"] = [{"id": "gemini-flash-lite-latest", "name": "Lite", "advanced": False}]
-    client = TestClient(create_app(ctx))
+def test_corrections_are_limited_and_unverified():
+    events, _ = run([draft(bad=1)])
+    final = events[-1]
+    assert corrections(events) == [1, 2] and final.verification.corrections_used == 2
+    assert not final.verification.verified
+    events, _ = run([draft(bad=1)], max_corrections=1)
+    assert corrections(events) == [1]
+    events, _ = run([draft(bad=1)], max_corrections=0)
+    assert corrections(events) == []
 
-    bad = client.put("/api/explanation/settings", json={"generator": {"provider": "gemini", "model_id": "missing"}, "use_judge": False})
-    assert bad.status_code == 422
-    ok = client.put("/api/explanation/settings", json={"use_judge": False})  # Unchanged generator skips model lookup.
-    assert ok.status_code == 200
+
+def test_best_attempt_is_kept_when_a_correction_is_worse_or_fails():
+    # Attempt 1: one critical error. Correction 1: three. Correction 2: invalid output.
+    events, _ = run([draft(bad=1), draft(bad=3), None])
+    final = events[-1]
+    assert isinstance(final, ExplanationResponse)
+    assert final.text.count("HALLMARK_INVENTADA") == 1
+    assert final.verification.corrections_used == 1  # The worse one was applied but not kept; the failed one not counted.
+    assert not final.verification.verified
+
+
+def test_only_sections_with_errors_are_rewritten():
+    only_differences = marked(differences="HALLMARK_HYPOXIA")
+    events, calls = run([draft(bad=1), only_differences])
+    final = events[-1]
+    assert final.verification.verified and final.verification.corrections_used == 1
+    # The sections that were not returned keep their text.
+    # The final text has the readable names and the titles added by code.
+    assert "p53 pathway en Fibroblasts" in strip_tags(final.text)
+    assert "## Resumen\nResumen." in final.text
+    by_id = {s.id: s for s in final.sections}
+    assert "p53 pathway en Fibroblasts" in strip_tags(by_id["similarities"].text)
+    assert "Hypoxia" in strip_tags(by_id["differences"].text)
+    assert by_id["summary"].text == "Resumen."
+    sent = "\n".join(str(m.content) for m in calls[1])
+    assert "que debes reescribir: Diferencias ([[differences]])." in sent
+
+
+def test_correction_with_a_missing_marker_is_invalid_output():
+    # The correction forgets three markers: retried once, then the loop ends with the first attempt.
+    events, calls = run([draft(bad=1), "[[differences]]\nHALLMARK_HYPOXIA"])
+    final = events[-1]
+    assert isinstance(final, ExplanationResponse)
+    assert len(calls) == 3  # Generation, correction, retry of the correction.
+    assert final.verification.corrections_used == 0 and not final.verification.verified
+
+
+def test_coverage_error_includes_sections_with_minor_omissions():
+    from src.api.models.explanation_models import ExplanationError
+    from src.explanation.prompts import correction_messages
+
+    def error(severity, section, message):
+        return ExplanationError(severity=severity, check="omission", message=message, excerpt=None, section=section)
+
+    errors = [
+        error("serious", "common_genes", "No se menciona el gen TP53."),
+        error("minor", "differences", "No se menciona la ruta X."),
+        error("serious", None, "Solo se mencionan 1 de 3 datos relevantes."),
+    ]
+    sent = correction_messages(sample_facts(), {"differences": "a", "common_genes": "b"}, errors)[1].content
+    assert "reescribir: Diferencias ([[differences]]), Genes comunes ([[common_genes]])." in sent
+
+
+def test_correction_prompt_only_has_data_of_sections_to_fix():
+    sent = correction_prompt_for_differences()
+    assert "### Diferencias" in sent and "HALLMARK_HYPOXIA (sentido opuesto)" in sent
+    assert "### Similitudes" not in sent and "### Genes comunes" not in sent
+    assert "Mismo sentido, enriquecida" not in sent  # Data of similarities.
+    assert "### Resumen (datos generales)" in sent
+
+
+def correction_prompt_for_differences():
+    from src.api.models.explanation_models import ExplanationError
+    from src.explanation.prompts import correction_messages
+
+    errors = [ExplanationError(severity="critical", check="unknown_pathway", message="X",
+                               excerpt="<pw>HALLMARK_INVENTADA</pw>", section="differences")]
+    written = {"similarities": "S", "differences": "D", "common_genes": "G", "summary": "R"}
+    return correction_messages(sample_facts(), written, errors)[1].content

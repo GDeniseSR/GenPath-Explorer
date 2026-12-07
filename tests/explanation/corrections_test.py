@@ -120,7 +120,7 @@ def test_only_sections_with_errors_are_rewritten():
     assert "Hypoxia" in strip_tags(by_id["differences"].text)
     assert by_id["summary"].text == "Resumen."
     sent = "\n".join(str(m.content) for m in calls[1])
-    assert "que debes reescribir: differences." in sent
+    assert "que debes reescribir: Diferencias ([[differences]])." in sent
 
 
 def test_correction_with_a_missing_marker_is_invalid_output():
@@ -145,7 +145,7 @@ def test_coverage_error_includes_sections_with_minor_omissions():
         error("serious", None, "Solo se mencionan 1 de 3 datos relevantes."),
     ]
     sent = correction_messages(sample_facts(), {"differences": "a", "common_genes": "b"}, errors)[1].content
-    assert "reescribir: differences, common_genes." in sent
+    assert "reescribir: Diferencias ([[differences]]), Genes comunes ([[common_genes]])." in sent
 
 
 def test_correction_prompt_only_has_data_of_sections_to_fix():

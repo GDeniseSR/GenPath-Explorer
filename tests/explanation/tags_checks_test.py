@@ -133,3 +133,32 @@ def test_errors_from_judge_forces_completeness_to_minor():
     ])
     [err] = errors_from_judge(report, {"summary": "Texto."})
     assert err.severity == "minor" and err.check == "completeness"
+
+
+def test_judge_messages_get_their_collection_prefix_back():
+    from src.explanation.schemas import JudgeReport
+
+    report = JudgeReport.model_validate({"findings": [
+        {"check": "groundedness", "severity": "serious", "section": "summary", "excerpt": "Texto.",
+         "message": "E2F_TARGETS no aparece; KEGG_X y HALLMARK_X son distintas."},
+    ]})
+    ids = ["HALLMARK_E2F_TARGETS", "HALLMARK_X", "KEGG_X"]
+    [err] = errors_from_judge(report, {"summary": "Texto."}, ids)
+    assert err.message.startswith("HALLMARK_E2F_TARGETS no aparece")
+    assert "KEGG_X y HALLMARK_X" in err.message  # Ambiguous names were never stripped: left alone.
+
+
+def test_normalize_tags_removes_broken_and_extra_tags_without_eating_prose():
+    from src.explanation.tags import KnownNames, TagReport, normalize_tags
+
+    known = KnownNames(frozenset({"HALLMARK_X"}), frozenset({"TP53"}), frozenset({"Fibroblasts"}))
+
+    def fix(text):
+        return normalize_tags(known, text, TagReport())
+
+    assert fix("<pw>HALLMARK_X</pw></pw y <g>TP53</g>") == "<pw>HALLMARK_X</pw> y <g>TP53</g>"
+    assert fix("<pw>HALLMARK_X</pw></pw") == "<pw>HALLMARK_X</pw>"
+    assert fix("<v>TP53</v> <c>Fibroblasts</c>") == "<g>TP53</g> <c>Fibroblasts</c>"  # Extra tags go, the retag fixes the kind.
+    # Prose with < and > is never swallowed by an unfinished tag.
+    assert fix("p <0.05, NES > 2: <pw>HALLMARK_X</pw></pw y a -> b") == "p <0.05, NES > 2: <pw>HALLMARK_X</pw> y a -> b"
+    assert fix("x<y y a <b and c> d") == "x<y y a <b and c> d"

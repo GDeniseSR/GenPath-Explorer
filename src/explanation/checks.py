@@ -1,6 +1,7 @@
 """Checks of the explanation made by code, with no model."""
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,6 +23,7 @@ from src.explanation.tags import (
     tag,
 )
 from src.explanation.tracing import errors_for_trace, span
+from src.pathway_names import restore_collection_prefixes
 
 NUMBER_PATTERN = re.compile(r"(?<![\w.,])-?\d+(?:[.,]\d+)?(?:e-?\d+)?(?!\w)")
 LIST_PREFIX_PATTERN = re.compile(r"^\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+)")
@@ -95,17 +97,27 @@ def check_explanation(facts: Facts, sections: dict[Section, str]) -> list[Explan
     return invented + omissions
 
 
-def errors_from_judge(report: JudgeReport, sections: dict[Section, str]) -> list[ExplanationError]:
+def errors_from_judge(
+    report: JudgeReport, sections: dict[Section, str], pathway_ids: Iterable[str] = ()
+) -> list[ExplanationError]:
     """The findings of the judge, all of them.
 
     The excerpt is kept only if it is in the text, so the interface can mark it. A finding
     whose excerpt is not found (or has none) is still reported, without excerpt and with the
     section that the judge gave: it may be a real problem that was badly quoted. Omissions
     are always minor, because the code check decides which omissions matter.
+
+    The judge reads the pathways without their collection prefix, so its messages say E2F_TARGETS:
+    with pathway_ids the full ids are restored, which are the names that the generator and the
+    interface know. (Excerpts need nothing: locate_excerpt ignores the prefixes on both sides.)
     """
     errors = []
+    pathway_ids = list(pathway_ids)
 
     for finding in report.findings:
+        finding = finding.model_copy(
+            update={"message": restore_collection_prefixes(finding.message, pathway_ids)}
+        )
         if finding.check == "completeness":
             errors.append(_error("minor", finding.check, finding.message, None, finding.section))
             continue

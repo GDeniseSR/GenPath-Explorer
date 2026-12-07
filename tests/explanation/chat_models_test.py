@@ -118,7 +118,7 @@ def test_ask_model_rate_limit_backoff_auth_and_deadline():
 
     # Wait exceeding MAX_RETRY_WAIT_SECONDS gives up without sleeping.
     err_long = ModelRateLimitError("429")
-    err_long.headers = {"retry-after-ms": "20000"}
+    err_long.headers = {"retry-after-ms": str((config.MAX_RATE_LIMIT_WAIT_SECONDS + 10) * 1000)}
     with pytest.raises(ModelCallError) as exc, mock.patch("src.explanation.chat_models._wait_or_cancel") as wait_mock:
         _call(lambda _: (_ for _ in ()).throw(err_long))
     assert exc.value.kind == "rate_limit" and not wait_mock.called

@@ -66,3 +66,23 @@ def strip_collection_prefixes(text: str, pathway_ids: Iterable[str]) -> str:
     pattern = re.compile(rf"(?<![\w-])(?:{'|'.join(re.escape(id_) for id_ in ids)})(?![\w-])")
 
     return pattern.sub(lambda match: short[match.group()], text)
+
+
+def restore_collection_prefixes(text: str, pathway_ids: Iterable[str]) -> str:
+    """The inverse of strip_collection_prefixes, for what the judge wrote about the names it read.
+
+    Its messages talk about E2F_TARGETS, but the generator and the interface know HALLMARK_E2F_TARGETS.
+    Only the names that strip_collection_prefixes changed (the unambiguous ones) are restored, and
+    a name that already has its prefix is left alone.
+    """
+
+    short = {id_: COLLECTION_PREFIX_PATTERN.sub("", id_) for id_ in set(pathway_ids)}
+    counts = Counter(short.values())
+    full = {name: id_ for id_, name in short.items() if name != id_ and counts[name] == 1}
+    if not full:
+        return text
+
+    names = sorted(full, key=len, reverse=True)
+    pattern = re.compile(rf"(?<![\w-])(?:{'|'.join(re.escape(n) for n in names)})(?![\w-])")
+
+    return pattern.sub(lambda match: full[match.group()], text)
