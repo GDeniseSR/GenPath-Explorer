@@ -39,12 +39,6 @@ def _write_startup_error() -> None:
 
 
 def main() -> int:
-    if "--clear-credentials" in sys.argv[1:]:
-        from src.api_keys import clear_api_keys
-
-        clear_api_keys()
-        return 0
-
     try:
         log_path = configure_logging()
 
@@ -72,4 +66,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if "--clear-credentials" in sys.argv[1:]:
+        from src.explanation.llm_providers import clear_api_keys
+
+        clear_api_keys()
+        sys.exit(0)
+
     sys.exit(main())

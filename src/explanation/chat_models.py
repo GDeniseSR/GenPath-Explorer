@@ -31,10 +31,9 @@ from langchain_groq import ChatGroq
 from pydantic import BaseModel
 
 from src.api.models.explanation_models import ModelChoice, ModelErrorKind, ProviderError
-from src.api_keys import get_api_key
 from src.explanation import config
 from src.explanation.cancellation import ExplanationCancelledError
-from src.explanation.llm_providers import AllowedProvider
+from src.explanation.llm_providers import AllowedProvider, get_api_key
 from src.explanation.tracing import Span, messages_for_trace, provider_autologged, span
 
 logger = logging.getLogger(__name__)

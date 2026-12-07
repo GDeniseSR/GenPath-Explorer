@@ -23,9 +23,8 @@ from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel, SecretStr
 
 from evaluations.judge_eval.run_eval.cases import EvalCase, Prepared, prepare
-from src import api_keys
 from src.api.models.explanation_models import ExplanationError, ModelChoice
-from src.explanation import chat_models, config
+from src.explanation import chat_models, config, llm_providers
 from src.explanation.chat_models import (
     ModelCallError,
     ModelFactory,
@@ -61,7 +60,7 @@ def use_env_api_keys() -> None:
     """The API key comes from the environment (GEMINI_API_KEY, GROQ_API_KEY) and, if it is not there,
     from the OS keyring where the app keeps it. Patches only what create_chat_model uses to find the key."""
 
-    keyring_lookup = api_keys.get_api_key
+    keyring_lookup = llm_providers.get_api_key
 
     def get_api_key(provider: str) -> SecretStr:
         for name in ENV_API_KEYS.get(provider, ()):
@@ -69,7 +68,7 @@ def use_env_api_keys() -> None:
                 return SecretStr(value)
         return keyring_lookup(provider)  # type: ignore[arg-type]
 
-    api_keys.get_api_key = get_api_key  # type: ignore[assignment]
+    llm_providers.get_api_key = get_api_key  # type: ignore[assignment]
 
 
 def check_api_keys(choices: list[ModelChoice]) -> None:
@@ -77,7 +76,7 @@ def check_api_keys(choices: list[ModelChoice]) -> None:
 
     for choice in choices:
         try:
-            api_keys.get_api_key(choice.provider)
+            llm_providers.get_api_key(choice.provider)
         except HTTPException as error:
             raise SystemExit(
                 f"No API key for {choice.provider} ({error.detail}). Set {' or '.join(ENV_API_KEYS[choice.provider])} "
