@@ -104,8 +104,7 @@ def errors_from_judge(
 
     The excerpt is kept only if it is in the text, so the interface can mark it. A finding
     whose excerpt is not found (or has none) is still reported, without excerpt and with the
-    section that the judge gave: it may be a real problem that was badly quoted. Omissions
-    are always minor, because the code check decides which omissions matter.
+    section that the judge gave: it may be a real problem that was badly quoted.
 
     The judge reads the pathways without their collection prefix, so its messages say E2F_TARGETS:
     with pathway_ids the full ids are restored, which are the names that the generator and the
@@ -126,7 +125,7 @@ def errors_from_judge(
             }
         )
         if finding.check == "completeness":
-            errors.append(_error("minor", finding.check, finding.message, None, finding.section))
+            errors.append(_error(finding.severity, finding.check, finding.message, None, finding.section))
             continue
 
         found = (
