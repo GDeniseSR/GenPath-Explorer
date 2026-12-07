@@ -20,7 +20,7 @@ def make_client(tmp_path, facts_holder):
     app = create_app(AppContext(database, gene_annotations=None))
     database.update_preferences({api.SETTINGS_KEY: ExplanationSettings(
         generator=ModelChoice(provider="gemini", model_id="g"), use_judge=False).model_dump()})
-    return TestClient(app), dataset_id, database
+    return TestClient(app, base_url="http://127.0.0.1:28473"), dataset_id, database
 
 
 def events(response):

@@ -540,6 +540,9 @@ class Database:
         Without genes, "genes" is an empty list (enough for counting and filtering).
         """
 
+        if not file_ids:
+            return []
+
         placeholders = ", ".join("?" * len(file_ids))
         genes_column = ", pathways.genes_json" if include_genes else ""
 

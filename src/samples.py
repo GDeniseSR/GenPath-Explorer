@@ -1,15 +1,9 @@
 import logging
 from pathlib import Path
 
-from fastapi import UploadFile
-
 from src.database import Database
-from src.file_processing import (
-    ALLOWED_FILE_EXTENSIONS,
-    process_file,
-    read_file,
-    table_to_raw_rows,
-)
+from src.file_processing import process_file
+from src.read_files import ALLOWED_FILE_EXTENSIONS, read_file, table_to_raw_rows
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +67,7 @@ def seed_sample_folders(database: Database, sample_dirs: list[Path]) -> list[int
                 # One bad sample must not stop the application from starting.
                 try:
                     with file_path.open("rb") as handle:
-                        table = read_file(UploadFile(file=handle, filename=file_path.name))
+                        table = read_file(handle, file_path.name)
 
                     information = process_file(file_path.name, table)
                     database.save_file(

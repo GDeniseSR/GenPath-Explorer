@@ -5,11 +5,8 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict
 
 import pandas as pd
-from fastapi import UploadFile
 
 from src.pathways import Pathway, SignificanceSource
-
-ALLOWED_FILE_EXTENSIONS = (".xlsx", ".xlsm", ".csv", ".tsv", ".txt", ".json")
 
 DEFAULT_COLLECTION = "Colección 1"
 
@@ -106,77 +103,6 @@ class FileInformation(TypedDict):
     significance_source: SignificanceSource | None
     rows_read: int
     pathways: list[Pathway]
-
-
-def cell_to_text(value: Any) -> str:
-    """Convert any cell value to text. Empty cells become an empty string."""
-
-    if value is None or (isinstance(value, float) and math.isnan(value)):
-        return ""
-
-    if isinstance(value, (list, tuple, set)):
-        return "/".join(str(item) for item in value)
-
-    return str(value)
-
-
-def read_delimited_file(file: UploadFile, separator: str) -> pd.DataFrame:
-    options = {"sep": separator, "dtype": str, "keep_default_na": False}
-
-    try:
-        file.file.seek(0)
-        return pd.read_csv(file.file, encoding="utf-8-sig", **options)
-
-    except UnicodeDecodeError:
-        # Excel in Spanish saves CSV files as Windows-1252 instead of UTF-8.
-        file.file.seek(0)
-        return pd.read_csv(file.file, encoding="cp1252", encoding_errors="replace", **options)
-
-
-def read_file(file: UploadFile) -> pd.DataFrame:
-    """Read a file into a table where every cell is text.
-
-    Keeping everything as text means the table can be stored and read again
-    later (for example after the user changes the column mapping) with exactly
-    the same result.
-    """
-
-    filename = file.filename or ""
-    extension = Path(filename).suffix.lower()
-
-    if extension not in ALLOWED_FILE_EXTENSIONS:
-        raise ValueError(f"Unsupported file format: {extension or 'none'}")
-
-    file.file.seek(0)
-
-    if extension in (".xlsx", ".xlsm"):
-        table = pd.read_excel(
-            file.file, engine="openpyxl", dtype=str, keep_default_na=False
-        )
-
-    elif extension in (".csv", ".tsv", ".txt"):
-        if extension == ".tsv":
-            separator = "\t"
-        else:
-            first_line = file.file.readline().decode("utf-8-sig", errors="replace")
-            separator = max([",", ";", "\t"], key=first_line.count)
-
-        table = read_delimited_file(file, separator)
-
-    else:
-        table = pd.read_json(file.file, dtype=False).map(cell_to_text)
-
-    table.columns = [str(column) for column in table.columns]
-
-    return table
-
-
-def table_to_raw_rows(table: pd.DataFrame) -> list[list[str]]:
-    return table.values.tolist()
-
-
-def raw_rows_to_table(headers: list[str], raw_rows: list[list[str]]) -> pd.DataFrame:
-    return pd.DataFrame(raw_rows, columns=headers)
 
 
 def normalize_column(name: str) -> str:

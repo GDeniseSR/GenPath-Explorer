@@ -26,7 +26,6 @@ FRONTEND_DIR = BUNDLE_DIR / "frontend"
 SPLASH_HTML_PATH = BUNDLE_DIR / "splash" / "splash.html"
 
 BUNDLED_SAMPLES_DIR = BUNDLE_DIR / "data" / "samples"
-EXTERNAL_SAMPLES_DIR = APP_DIR / "samples"
 
 GENE_ANNOTATIONS_PATH = BUNDLE_DIR / "data" / "gene_info_hgnc" / "hgnc_genes.json"
 
@@ -35,7 +34,7 @@ def get_sample_dirs() -> list[Path]:
     dirs: list[Path] = []
     seen: set[Path] = set()
 
-    for directory in (BUNDLED_SAMPLES_DIR, EXTERNAL_SAMPLES_DIR):
+    for directory in (BUNDLED_SAMPLES_DIR,):
         resolved = directory.resolve()
         if resolved not in seen:
             seen.add(resolved)

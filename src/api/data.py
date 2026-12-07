@@ -37,11 +37,9 @@ from src.database import Database
 from src.file_processing import (
     COLUMN_ALIASES,
     process_file,
-    raw_rows_to_table,
-    read_file,
-    table_to_raw_rows,
 )
 from src.filters import CountFilters, PathwayFilters, passes_filters
+from src.read_files import raw_rows_to_table, read_file, table_to_raw_rows
 
 router = APIRouter(tags=["data"])
 
@@ -70,7 +68,7 @@ def import_files_into_dataset(
         started = time.monotonic()
 
         try:
-            table = read_file(file)
+            table = read_file(file.file, file_name)
             information = process_file(file_name, table)
             file_id = database.save_file(dataset_id, file_name, information, table_to_raw_rows(table))
         except Exception as exc:
@@ -129,7 +127,7 @@ def count_significant_pathways(
 def import_files(
     request: Request,
     data: Annotated[ImportFields, Form()],
-    files: Annotated[list[BinaryUploadFile], File(min_length=1)],
+    files: Annotated[list[BinaryUploadFile], File(min_length=1, max_length=80)],
 ) -> ImportResponse:
     """Create a dataset from the uploaded files."""
 
@@ -158,7 +156,7 @@ def import_files(
 def add_files(
     request: Request,
     dataset_id: int,
-    files: Annotated[list[BinaryUploadFile], File(min_length=1)],
+    files: Annotated[list[BinaryUploadFile], File(min_length=1, max_length=80)],
 ) -> AddFilesResponse:
     """Add files to an existing dataset."""
 

@@ -35,7 +35,6 @@ from src.paths import (
     APP_DIR,
     BUNDLE_DIR,
     BUNDLED_SAMPLES_DIR,
-    EXTERNAL_SAMPLES_DIR,
     FRONTEND_DIR,
     GENE_ANNOTATIONS_PATH,
     SPLASH_HTML_PATH,
@@ -340,12 +339,6 @@ def _log_resources() -> None:
             logger.info("Resource found: %s (%s)", label, path)
         else:
             logger.error("Resource MISSING: %s (%s). Is it in the build?", label, path)
-
-    logger.info(
-        "External samples folder: %s (%s)",
-        EXTERNAL_SAMPLES_DIR,
-        "found" if EXTERNAL_SAMPLES_DIR.is_dir() else "not there, it is optional",
-    )
 
 
 def _log_packages() -> None:

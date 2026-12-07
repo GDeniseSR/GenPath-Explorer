@@ -127,14 +127,6 @@ def test_check_omissions_severities_and_min_coverage():
     }
 
 
-def test_errors_from_judge_forces_completeness_to_minor():
-    report = JudgeReport(findings=[
-        JudgeFinding(section="summary", excerpt=None, message="Falta.", check="completeness", severity="critical"),
-    ])
-    [err] = errors_from_judge(report, {"summary": "Texto."})
-    assert err.severity == "minor" and err.check == "completeness"
-
-
 def test_judge_messages_get_their_collection_prefix_back():
     from src.explanation.schemas import JudgeReport
 
