@@ -3,7 +3,7 @@
 ; SEE THE DOCUMENTATION FOR DETAILS ON CREATING INNO SETUP SCRIPT FILES!
 ; Non-commercial use only.
 
-#define MyAppName "GenPath Explorer"
+#define MyAppName "GenPathExplorer"
 #define MyAppVersion "0.1.0"
 #define MyAppExeName "GenPathExplorer.exe"
 #define DoubleAmp(Value) StringChange(Value, "&", "&&")
@@ -52,4 +52,45 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#DoubleAmp(MyAppName)}}"; Flags: nowait postinstall skipifsilent
+
+[CustomMessages]
+english.UninstallDeleteKeys=Do you want to remove the saved API keys (Gemini / Groq) from Windows Credential Manager?
+spanish.UninstallDeleteKeys=¿Deseas eliminar las claves API guardadas (Gemini / Groq) del Administrador de credenciales de Windows?
+english.UninstallDeleteData=Do you want to delete local application data (database and logs)?
+spanish.UninstallDeleteData=¿Deseas eliminar los datos locales de la aplicación (base de datos y logs)?
+
+[Code]
+var
+  DeleteData: Boolean;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DeleteKeys: Boolean;
+  ResultCode: Integer;
+begin
+  case CurUninstallStep of
+    usUninstall:
+      begin
+        if UninstallSilent() then
+        begin
+          DeleteKeys := True;
+          DeleteData := False;
+        end
+        else
+        begin
+          DeleteKeys := MsgBox(CustomMessage('UninstallDeleteKeys'), mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES;
+          DeleteData := MsgBox(CustomMessage('UninstallDeleteData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+        end;
+
+        if DeleteKeys then
+          Exec(ExpandConstant('{app}\{#MyAppExeName}'), '--clear-credentials', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      end;
+
+    usPostUninstall:
+      begin
+        if DeleteData then
+          DelTree(ExpandConstant('{localappdata}\GenPathExplorer'), True, True, True);
+      end;
+  end;
+end;
 

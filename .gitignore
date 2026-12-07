@@ -6,6 +6,9 @@ dist/
 wheels/
 *.egg-info
 
+# Inno Setup instaler outputs
+Output/
+
 # Virtual environments
 .venv
 

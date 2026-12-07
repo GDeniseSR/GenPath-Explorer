@@ -27,6 +27,7 @@ from src.api.models.explanation_models import (
     ProgressEvent,
     ProvidersResponse,
 )
+from src.api_keys import get_api_key, is_api_key_set
 from src.app_context import AppContext
 from src.config import APP_SERVICE
 from src.database import Database
@@ -40,9 +41,7 @@ from src.explanation.llm_providers import (
     DEFAULT_FALLBACK_MODELS,
     FALLBACK_PROVIDER,
     AllowedProvider,
-    get_api_key,
     get_models,
-    is_api_key_set,
     same_provider_fallback_model,
 )
 from src.explanation.service import stream_explanation
