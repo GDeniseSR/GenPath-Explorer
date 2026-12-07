@@ -1,10 +1,12 @@
 """Readable pathway names for the final text. The frontend does the same in its `pretty`.
 
-Only finalize uses this, after the checks, the judge and the corrections: all of them must
-see the raw ids (HALLMARK_IL6_JAK_STAT3_SIGNALING), which are the names in the facts.
+`prettify_pathways` is used only by finalize, after the checks, the judge and the corrections: all of
+them work with the raw ids (HALLMARK_IL6_JAK_STAT3_SIGNALING), which are the names in the facts.
+The judge is the exception in what it *reads*: `strip_collection_prefixes` shows it IL6_JAK_STAT3_SIGNALING.
 """
 
 import re
+from collections import Counter
 from collections.abc import Iterable
 
 COLLECTION_PREFIXES = "HALLMARK|KEGG|REACTOME|GOBP|GOCC|GOMF|WP|BIOCARTA|PID"
@@ -45,3 +47,22 @@ def prettify_pathways(text: str, pathway_ids: Iterable[str]) -> str:
     pattern = re.compile(rf"(?<![\w-])(?:{'|'.join(re.escape(id_) for id_ in ids)})(?![\w-])")
 
     return pattern.sub(lambda match: pretty_pathway(match.group()), text)
+
+
+def strip_collection_prefixes(text: str, pathway_ids: Iterable[str]) -> str:
+    """The text with the collection prefix removed from each of the given ids (HALLMARK_E2F_TARGETS -> E2F_TARGETS).
+
+    Only the exact ids are changed, with the same limits as prettify_pathways. If two ids would become the
+    same name (HALLMARK_X and KEGG_X), both keep their prefix: the reader could not tell them apart.
+    """
+
+    short = {id_: COLLECTION_PREFIX_PATTERN.sub("", id_) for id_ in set(pathway_ids)}
+    counts = Counter(short.values())
+    short = {id_: name for id_, name in short.items() if name != id_ and counts[name] == 1}
+    if not short:
+        return text
+
+    ids = sorted(short, key=len, reverse=True)
+    pattern = re.compile(rf"(?<![\w-])(?:{'|'.join(re.escape(id_) for id_ in ids)})(?![\w-])")
+
+    return pattern.sub(lambda match: short[match.group()], text)

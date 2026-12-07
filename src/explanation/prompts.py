@@ -13,10 +13,11 @@ from src.explanation.sections import (
     describe_section,
     marker,
 )
-from src.explanation.tags import KINDS, cell_type_tag, strip_tags
+from src.explanation.tags import KINDS, KnownNames, cell_type_tag, strip_tags
+from src.pathway_names import strip_collection_prefixes
 
-BASE_WORDS = 40
-WORDS_PER_FACT = 10
+BASE_WORDS = 45
+WORDS_PER_FACT = 8
 
 GENERATOR_RULES = """\
 Explicas en español los resultados de un análisis GSEA. Usa únicamente los datos recibidos.
@@ -263,11 +264,16 @@ def _all_data(facts: Facts) -> str:
 
 def judge_messages(facts: Facts, text: str) -> list[BaseMessage]:
     lines = describe_for_judge(facts)
+    pathways = KnownNames.from_facts(facts).pathways
+
+    def plain(value: str) -> str:
+        # The judge reads plain text: the tags and the collection prefix (HALLMARK_) are for the code.
+        # It quotes what it reads, so locate_excerpt ignores the prefixes when it looks for a quote.
+        return strip_collection_prefixes(value, pathways)
 
     return [
         SystemMessage(JUDGE_RULES),
-        # The judge reads plain text: the tags are for the code.
-        HumanMessage(f"Datos:\n{_join(lines)}\n\nExplicación:\n{strip_tags(text)}"),
+        HumanMessage(f"Datos:\n{plain(_join(lines))}\n\nExplicación:\n{plain(strip_tags(text))}"),
     ]
 
 

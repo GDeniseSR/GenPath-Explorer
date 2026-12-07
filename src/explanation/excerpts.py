@@ -4,6 +4,7 @@ import re
 from difflib import SequenceMatcher
 
 from src.explanation.tags import TAG_PATTERN, TAG_TOKEN_PATTERN
+from src.pathway_names import COLLECTION_PREFIXES
 
 MIN_FUZZY_EXCERPT_LENGTH = 20
 FUZZY_EXCERPT_THRESHOLD = 0.85
@@ -15,14 +16,19 @@ INNER_ELLIPSIS_PATTERN = re.compile(r"\s*(?:\.{3,}|…)\s*")
 FUZZY_TOKEN_PATTERN = re.compile(r"[^\W_]+|[^\w\s]|_")
 
 
+# HALLMARK_ in front of a name: not read by the judge, so not part of what it can quote.
+COLLECTION_PREFIX_ANYWHERE = re.compile(rf"(?<![\w-])(?:{COLLECTION_PREFIXES})_")
+
+
 def _flatten(text: str) -> tuple[str, list[int]]:
-    """The text without tags and markdown marks, with the whitespace collapsed.
+    """The text without tags, markdown marks and collection prefixes (the judge does not see them),
+    with the whitespace collapsed.
 
     Also the position in the original text of each character of the result.
     """
 
     skipped = [False] * len(text)
-    for pattern in (TAG_TOKEN_PATTERN, MARKDOWN_FORMAT_PATTERN):
+    for pattern in (TAG_TOKEN_PATTERN, MARKDOWN_FORMAT_PATTERN, COLLECTION_PREFIX_ANYWHERE):
         for match in pattern.finditer(text):
             skipped[match.start():match.end()] = [True] * (match.end() - match.start())
 

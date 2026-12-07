@@ -35,16 +35,22 @@ def plain(text: str) -> str:
     return squeeze(strip_tags(text)).casefold()
 
 
+# Something that is an id and not a readable name: HALLMARK_X, or E2F_TARGETS without its prefix.
+ID_LIKE_PATTERN = re.compile(r"(?<![\w-])[A-Z0-9]+(?:_[A-Z0-9]+)+(?![\w-])")
+
+
 def mentions(name: str, message: str) -> bool:
     """The name (a pathway id, a gene) is in the message.
 
-    A raw id counts only as a whole name ("..._TARGETS" is not in "..._TARGETS_V2"). If the message has no raw
-    ids (the judge may write "E2F targets"), the readable name is looked for instead.
+    The judge reads the ids without their collection prefix, so both forms count. An id counts only as a whole
+    name ("E2F_TARGETS" is not in "E2F_TARGETS_V2"). If the message has no ids at all (the judge may write
+    "E2F targets"), the readable name is looked for instead.
     """
 
-    if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", message):
-        return True
-    if ID_SHAPED_PATTERN.search(message):
+    for form in {name, COLLECTION_PREFIX_PATTERN.sub("", name)}:
+        if re.search(rf"(?<![\w-]){re.escape(form)}(?![\w-])", message):
+            return True
+    if ID_SHAPED_PATTERN.search(message) or ID_LIKE_PATTERN.search(message):
         return False
 
     def key(value: str) -> str:
