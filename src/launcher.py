@@ -7,7 +7,7 @@ import time
 
 import webview
 
-from src.config import APP_NAME, HOST
+from src.config import APP_NAME, HOST, PORT
 from src.paths import APP_DATA_DIR, SPLASH_HTML_PATH
 
 logger = logging.getLogger(__name__)
@@ -93,20 +93,35 @@ def notify_already_running():
         logger.debug("Could not show the dialog: %r", exc)
 
 
-def bind_free_port() -> socket.socket:
-    """Let the operating system pick a free port and keep it reserved.
-
-    The socket is handed to uvicorn already bound, so no other process can take
-    the port between choosing it and starting the server.
-    """
+def _open_exclusive_socket() -> socket.socket:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows: block port hijacking.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:  # POSIX: allow fast rebind after TIME_WAIT, still fails if actively in use.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    return sock
+
+
+def bind_port(preferred_port: int) -> socket.socket:
+    """Bind the preferred port if available, otherwise let the OS pick a free one."""
+    sock = _open_exclusive_socket()
+    try:
+        sock.bind((HOST, preferred_port))
+        sock.set_inheritable(True)
+        return sock
+    except OSError as exc:
+        sock.close()
+        logger.info("Port %d is unavailable (%s); picking a free port instead.", preferred_port, exc)
+
+    sock = _open_exclusive_socket()
     try:
         sock.bind((HOST, 0))
         sock.set_inheritable(True)
+        return sock
     except OSError:
         sock.close()
         raise
-    return sock
+
 
 # Must match the number of show_stage calls in Launcher.boot (and the loading page).
 TOTAL_STAGES = 5
@@ -248,9 +263,7 @@ class Launcher:
     def start_server(self, app):
         import uvicorn
 
-        # The default logging of uvicorn needs a console, and a windowed build has none.
-        # Without its own config, its loggers go to the handlers of logging_setup.
-        self.socket = bind_free_port()
+        self.socket = bind_port(PORT)
         port = self.socket.getsockname()[1]
         self.url = f"http://{HOST}:{port}"
 
