@@ -50,7 +50,7 @@ class Workspace:
 
     @property
     def dataset_path(self) -> Path:
-        return self.datasets / "detector_dataset.json"
+        return self.datasets / "judge_dataset.json"
 
     @property
     def plan_path(self) -> Path:

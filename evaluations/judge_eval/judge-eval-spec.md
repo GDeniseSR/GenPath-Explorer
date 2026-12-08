@@ -18,9 +18,9 @@ Everything that needs a language model for the dataset goes through ChatGPT's no
 
 `golden-apply` is run between steps 4 and the ingest whenever a `changes` list was edited by hand.
 
-Steps 4 and 7 loop until `golden_bases.json` and `detector_dataset.json` are written. `status` shows where each base is. Run from the repository root: `python -m evals.detector_dataset <command>` (`--root evals` by default).
+Steps 4 and 7 loop until `golden_bases.json` and `judge_dataset.json` are written. `status` shows where each base is. Run from the repository root: `python -m evals.detector_dataset <command>` (`--root evals` by default).
 
-Work files (`evals/work/detector_dataset/`): `raw/`, `drafts/`, `prompts/`, `replies/`, `plan.json`. Final files (`evals/datasets/`): `golden_bases.json`, `detector_dataset.json`.
+Work files (`evals/work/detector_dataset/`): `raw/`, `drafts/`, `prompts/`, `replies/`, `plan.json`. Final files (`evals/datasets/`): `golden_bases.json`, `judge_dataset.json`.
 
 Notes for steps 1-2: the backend's `TIME_BUDGET_SECONDS` (60 s) must be raised while collecting, or sections will be filled by code (`ran_out_of_time` is printed). `use_fallback` is off in the default config so that the generator is the one you chose.
 
@@ -97,32 +97,40 @@ Run on every reply; any problem becomes a line in the fix prompt.
 3. **Per error**: the excerpt is copied exactly, is new (except `redundancy_repetition`), `entity` is real and tagged or untagged as required, targets are no longer mentioned (also after `normalize_tags`, which re-tags bare names), and the catalog `post_conditions` hold.
 4. **Code oracle**: after `normalize_tags`, `check_explanation` must report **exactly** the code errors that were asked for (matched by check, section and entity/excerpt) and **no other**. This catches an invented name repaired as a near miss, a number that already exists in the facts, too many omissions (coverage), and any accidental number or name change.
 
-It cannot check meaning (is the "inverted" direction really wrong?). Skim the final `detector_dataset.json` once (excerpt + message per error, about an hour).
+It cannot check meaning (is the "inverted" direction really wrong?). Skim the final `judge_dataset.json` once (excerpt + message per error, about an hour).
 
 ### Dataset format
 
 `golden_bases.json`: `[{base_id, size, facts, sections, draft_errors, changes}]`, where `changes` is the list **after the manual review** (section 2): `{section, before, after, reason}` per accepted or modified edit, with no entry for rejected ones.
-`detector_dataset.json`: `[{case_id, base_id, size, sections, errors: [{error_id, error_type, severity, check, accepted_checks, detector, section, excerpt, message, entity, targets, diff_hunk}]}]`, where `severity/check/section/excerpt/message` are the fields of `ExplanationError`.
+`judge_dataset.json`: `[{case_id, base_id, size, sections, errors: [{error_id, error_type, severity, check, accepted_checks, detector, section, excerpt, message, entity, targets, diff_hunk}]}]`, where `severity/check/section/excerpt/message` are the fields of `ExplanationError`.
 
 ## 6. Running the evaluation (`evaluations/judge_eval/run_eval/`)
 
-Commands (resumable; set `GEMINI_API_KEY` / `GROQ_API_KEY` or use the keys saved in the app): `python -m evaluations.judge_eval.run_eval run --model gemini/gemini-flash-lite-latest --runs 3`, then `report`. `report` writes `work/judge_eval/{report.md,report.json,adjudication.json}`; fill in the verdicts of `adjudication.json` for the golden-base findings and run `report` again.
+Commands (set `GEMINI_API_KEY` / `GROQ_API_KEY` or use the keys saved in the app):
 
-For each of the 24 perturbed texts and 8 golden bases: `normalize_tags` → `complete_sections` → `check_explanation` (**`code_errors`**) → `judge_messages(facts, render_text(..., include_limitations=False))` → `ask_model(..., schema=JudgeReport)` → `errors_from_judge` (**`judge_errors`**). Record `code_errors` and `code_errors + judge_errors` separately.
+- `python -m evaluations.judge_eval.run_eval run --model gemini/gemini-flash-lite-latest --runs 3`: calls the judge. Repeat `--model` for several judges.
+- `... status`: calls ok and failed per judge, with the reason of each failure.
+- `... report`: writes `work/judge_eval/report.md` from the calls already made.
 
-- **Repeats**: run the judge **R = 3-4 times** per case with the production temperature (or different seeds). Checkpoint key `(model, case_id, run)` in a JSONL file. `check_explanation` is deterministic: run it once.
-- **Timeout**: use a generous timeout (≥ 60 s) so that slow answers are not counted as misses; record latency and report the share above `JUDGE_TIMEOUT_SECONDS = 20`.
-- **Matching** (one-to-one, greedy or Hungarian): `pred.section == expected.section`; `pred.check in accepted_checks`; if both have an excerpt, they overlap (tag-normalized; compare with `excerpt` and `diff_hunk`); for omissions, the entity name appears in `pred.message`. Unmatched predictions on perturbed texts are reported as *extra*, not as false positives.
-- **Recall views**: *Strict* (`pred.severity == expected.severity`) and *Blocking* (`critical`/`serious` for expected `critical`/`serious`; any severity for `minor`).
+For each perturbed text and golden base: `normalize_tags` → `complete_sections` → `check_explanation` (**`code_errors`**) → `judge_messages(facts, render_text(..., include_limitations=False))` → `ask_model(..., schema=JudgeReport)` → `errors_from_judge` (**`judge_errors`**). The report compares `code_errors` alone with `code_errors + judge_errors`.
+
+- **Reuse**: every judge call is stored in `work/judge_eval/judge_runs.jsonl`, with key `(model, case_id, run)`, its status (and the error text if it failed) and its duration. `run` only makes the calls that are not yet ok, so it can be stopped, repeated, or given more judges or runs. `check_explanation` is deterministic and runs once per text.
+- **Retries** (rate limits, invalid output) belong to `ask_model`. The evaluation does not retry. A failed call stays in the file and is repeated by the next `run`.
+- **Runs**: R = 3-4 per case at the production temperature. An error's score is the share of its runs that found it.
+- **Timeout**: generous (120 s by default), so a slow answer is not a miss. Time per run = `check_explanation` + the judge call.
+- **Matching** (one-to-one): `pred.section == expected.section`; `pred.check in accepted_checks`; if both have an excerpt, they overlap (tag-normalized; compared with `excerpt` and `diff_hunk`); for omissions, the entity name appears in `pred.message`.
+- **Three views of a hit**: *strict* (same severity), *same class* (critical/serious vs minor agrees) and *any severity*.
+- **False positive**: a finding that matches no planted error. On a golden base that is any finding; on a perturbed text it can also be a real problem of the base.
 
 ### Report
 
-1. Recall by severity (Strict and Blocking vs 90/80/60 %), **acceptance set (without probes)** and probe set separately, with Wilson 95 % intervals. Per-run mean ± sd, and per-error detection rate (found in k of R runs).
-2. Per-`error_type` matrix: `code_errors` vs `judge` vs probes. Counts of 1-5 are qualitative.
-3. Golden-base false positives: % texts flagged and % with a blocking finding, **after adjudicating each finding by hand** (real error or false positive).
-4. Judge localization rate (`excerpt != None` on non-omissions), latency and tokens.
-5. Free signal: `TagReport.untagged_unknown_ids` already flags pathway-shaped untagged names; report it as a third detector for `untagged_unknown_pathway`.
+One `report.md`, with no statistics beyond percentages and counts:
+
+1. **Overview**: code alone vs code + each judge. Strict / same class / any severity, overall and for critical, serious and minor; time per run; failed calls by reason. Below it, false positives on golden and on perturbed texts.
+2. **Per judge**: severity confusion matrix (planted vs reported), results by group of errors and by type of error (same columns as the overview).
+
+All error types are included, probes too. Compare the critical / serious / minor numbers with the targets of `modulo-explicacion.md` (90 / 80 / 60 %) by eye: there are no confidence intervals, and some types have only a few errors.
 
 ## 7. Not covered here
 
-Groundedness/consistency/completeness ≥ 80 % (needs N ≥ 10 explanations and the claim-extraction judge), correction-limit overruns < 15 % and mean time < 60 s are separate criteria. `corrections_used` and wall time of the golden generation are cheap by-products, but with 8 curated bases they are not a representative sample.
+Groundedness/consistency/completeness ≥ 80 % (needs N ≥ 10 explanations and the claim-extraction judge), correction-limit overruns < 15 % and mean time < 60 s are separate criteria. `corrections_used` and wall time of the golden generation are cheap by-products, but with a few curated bases they are not a representative sample.

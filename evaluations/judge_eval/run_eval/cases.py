@@ -4,13 +4,21 @@
 normalize_tags -> complete_sections -> check_explanation, and the messages that the judge receives.
 """
 
+import time
 from dataclasses import dataclass
 from typing import Literal
 
 from langchain_core.messages import BaseMessage
 
-from evaluations.judge_eval.build_dataset.models import DatasetCase, DatasetError, GoldenBase
-from evaluations.judge_eval.build_dataset.workspace import Workspace, load_model, read_json
+from evaluations.judge_eval.build_dataset.models import (
+    DatasetCase,
+    DatasetError,
+    GoldenBase,
+)
+from evaluations.judge_eval.build_dataset.workspace import (
+    Workspace,
+    read_json,
+)
 from src.api.models.explanation_models import ExplanationError
 from src.explanation.checks import check_explanation
 from src.explanation.facts import Facts
@@ -36,7 +44,7 @@ class Prepared:
 
     sections: dict[Section, str]  # Normalized and completed: the text that the checks and the judge use.
     code_errors: list[ExplanationError]
-    untagged_unknown_ids: list[str]  # Pathway-shaped names without tags that are not in the facts (TagReport).
+    code_seconds: float  # Time of check_explanation.
     messages: list[BaseMessage]  # The prompt of the judge.
 
 
@@ -82,9 +90,6 @@ def prepare(case: EvalCase) -> Prepared:
     written = {name: normalize_tags(known, text, report) for name, text in case.sections.items()}
     sections = complete_sections(case.facts, written)
     text = render_text(case.facts, sections, include_limitations=False)
-    return Prepared(
-        sections=sections,
-        code_errors=check_explanation(case.facts, sections),
-        untagged_unknown_ids=list(report.untagged_unknown_ids),
-        messages=judge_messages(case.facts, text),
-    )
+    started = time.perf_counter()
+    code_errors = check_explanation(case.facts, sections)
+    return Prepared(sections, code_errors, time.perf_counter() - started, judge_messages(case.facts, text))

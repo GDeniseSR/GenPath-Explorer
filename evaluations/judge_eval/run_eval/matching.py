@@ -158,32 +158,14 @@ def _greedy_assignment(table: list[list[int]]) -> list[tuple[int, int]]:
     return pairs
 
 
-# ------------------------------------------------------------------ the two views of a hit
+# ------------------------------------------------------------------ the three views of a hit
 
 
-def strict_hit(expected: DatasetError, predicted: ExplanationError) -> bool:
-    """Found, with the severity that the error has."""
+def hit_views(expected: DatasetError, predicted: ExplanationError | None) -> tuple[int, int, int]:
+    """(any severity, strict, same class). Strict: same severity. Same class: blocking (critical/serious) vs
+    minor agrees, so a serious error reported as critical counts, a serious one reported as minor does not."""
 
-    return predicted.severity == expected.severity
-
-
-def blocking_hit(expected: DatasetError, predicted: ExplanationError) -> bool:
-    """Found, and reported as something that blocks (critical or serious) when the error blocks.
-    A minor error counts with any severity."""
-
-    return expected.severity == "minor" or predicted.severity in BLOCKING
-
-
-# ------------------------------------------------------------------ statistics
-
-
-def wilson(successes: float, total: int, z: float = 1.96) -> tuple[float, float] | None:
-    """95 % Wilson interval of a proportion. successes may be fractional (the mean of per-error rates)."""
-
-    if total <= 0:
-        return None
-    p = successes / total
-    denominator = 1 + z * z / total
-    center = (p + z * z / (2 * total)) / denominator
-    half = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total)) / denominator
-    return max(0.0, center - half), min(1.0, center + half)
+    if predicted is None:
+        return 0, 0, 0
+    same_class = (expected.severity in BLOCKING) == (predicted.severity in BLOCKING)
+    return 1, int(predicted.severity == expected.severity), int(same_class)
