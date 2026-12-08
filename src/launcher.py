@@ -263,6 +263,10 @@ class Launcher:
     def start_server(self, app):
         import uvicorn
 
+        # The default logging of uvicorn needs a console, and a windowed build has none.
+        # Without its own config (log_config=None), its loggers go to the handlers of logging_setup.
+        # The socket is handed to uvicorn already bound, so no other process can take the port
+        # between choosing it and starting the server.
         self.socket = bind_port(PORT)
         port = self.socket.getsockname()[1]
         self.url = f"http://{HOST}:{port}"

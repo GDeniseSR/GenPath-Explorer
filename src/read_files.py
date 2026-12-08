@@ -4,7 +4,6 @@ import zipfile
 from pathlib import Path
 from typing import Any, BinaryIO
 
-import openpyxl
 import pandas as pd
 
 ALLOWED_FILE_EXTENSIONS = (".xlsx", ".xlsm", ".csv", ".tsv", ".txt", ".json")
@@ -36,45 +35,16 @@ def _check_file_size(file_obj: BinaryIO) -> None:
         raise ValueError(f"File exceeds the {limit_mb} MB size limit.")
 
 
-def _read_excel_bounded(file_obj: BinaryIO) -> pd.DataFrame:
+def _check_excel_size(file_obj: BinaryIO) -> None:
+    """Refuse a small .xlsx that expands into a huge amount of XML (a zip bomb)."""
+
     file_obj.seek(0)
     with zipfile.ZipFile(file_obj) as zf:
         total_uncompressed = sum(info.file_size for info in zf.infolist())
-        if total_uncompressed > MAX_EXCEL_UNCOMPRESSED_BYTES:
-            raise ValueError("Excel file expands beyond the allowed size limit.")
-
     file_obj.seek(0)
-    wb = openpyxl.load_workbook(file_obj, read_only=True, data_only=True)
-    try:
-        ws = wb.active
-        if ws is None or not hasattr(ws, "iter_rows"):
-            return pd.DataFrame()
 
-        rows_iter = ws.iter_rows(values_only=True)
-        header_row = next(rows_iter, None)
-        if header_row is None:
-            return pd.DataFrame()
-
-        if len(header_row) > MAX_COLUMNS:
-            raise ValueError(f"Too many columns (max {MAX_COLUMNS}).")
-
-        headers = [cell_to_text(cell) for cell in header_row]
-        data: list[list[str]] = []
-
-        for idx, row in enumerate(rows_iter, start=1):
-            if idx > MAX_ROWS:
-                raise ValueError(f"Too many rows (max {MAX_ROWS}).")
-            if len(row) > MAX_COLUMNS:
-                raise ValueError(f"Too many columns (max {MAX_COLUMNS}).")
-
-            padded = [cell_to_text(cell) for cell in row[: len(headers)]]
-            if len(padded) < len(headers):
-                padded.extend([""] * (len(headers) - len(padded)))
-            data.append(padded)
-
-        return pd.DataFrame(data, columns=headers)
-    finally:
-        wb.close()
+    if total_uncompressed > MAX_EXCEL_UNCOMPRESSED_BYTES:
+        raise ValueError("Excel file expands beyond the allowed size limit.")
 
 
 def read_delimited_file(file_obj: BinaryIO, separator: str) -> pd.DataFrame:
@@ -111,7 +81,11 @@ def read_file(file_obj: BinaryIO, filename: str) -> pd.DataFrame:
     _check_file_size(file_obj)
 
     if extension in (".xlsx", ".xlsm"):
-        table = _read_excel_bounded(file_obj)
+        _check_excel_size(file_obj)
+        # nrows stops reading early, so a huge sheet is never loaded whole.
+        table = pd.read_excel(
+            file_obj, engine="openpyxl", dtype=str, keep_default_na=False, nrows=MAX_ROWS + 1
+        )
 
     elif extension in (".csv", ".tsv", ".txt"):
         if extension == ".tsv":

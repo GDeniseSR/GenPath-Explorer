@@ -30,14 +30,5 @@ BUNDLED_SAMPLES_DIR = BUNDLE_DIR / "data" / "samples"
 GENE_ANNOTATIONS_PATH = BUNDLE_DIR / "data" / "gene_info_hgnc" / "hgnc_genes.json"
 
 def get_sample_dirs() -> list[Path]:
-    """Return unique sample root directories to check on startup."""
-    dirs: list[Path] = []
-    seen: set[Path] = set()
-
-    for directory in (BUNDLED_SAMPLES_DIR,):
-        resolved = directory.resolve()
-        if resolved not in seen:
-            seen.add(resolved)
-            dirs.append(directory)
-
-    return dirs
+    """Sample root directories to check on startup. Only the ones bundled with the app."""
+    return [BUNDLED_SAMPLES_DIR]
