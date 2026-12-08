@@ -217,11 +217,6 @@ class Launcher:
             logger.warning("Another instance is already running. This one will exit.")
             return
 
-        try:
-            patch_webview_context_menu()
-        except Exception as exc:
-            logger.warning("Could not configure webview: %r", exc, exc_info=True)
-
         logger.info("Creating the loading window.")
         self.loading_window = webview.create_window(
             "GenPath Explorer",
@@ -286,6 +281,11 @@ class Launcher:
 
             logger.info("Ready (%.1f s). Opening the main window at %s.", time.monotonic() - started, self.url)
             webview.settings["ALLOW_DOWNLOADS"] = True
+
+            try:
+                patch_webview_context_menu()
+            except Exception as exc:
+                logger.warning("Could not configure webview: %r", exc, exc_info=True)
             
             main_window = webview.create_window(
                 APP_NAME,
