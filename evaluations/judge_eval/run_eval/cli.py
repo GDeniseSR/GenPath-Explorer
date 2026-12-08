@@ -5,7 +5,6 @@
 """
 
 import argparse
-import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -16,31 +15,32 @@ from evaluations.judge_eval.run_eval.judge_run import (
     Checkpoint,
     check_api_keys,
     parse_model,
-    read_records,
+    read_history,
     run_judges,
     use_env_api_keys,
 )
-from evaluations.judge_eval.run_eval.report import build_report
+from evaluations.judge_eval.run_eval.report import build_report, failure_message
 from src.api.models.explanation_models import ExplanationSettings
 
 
-def print_status(cases: list, records, runs: int) -> None:
+def print_status(cases: list, history: list, runs: int) -> None:
     ids = {c.case_id for c in cases}
     by_model = defaultdict(list)
-    for r in records:
+    for r in history:
         if r.case_id in ids:
             by_model[r.model].append(r)
     if not by_model:
         print(f"{len(cases)} cases, no judge calls yet.")
     for model, calls in sorted(by_model.items()):
         asked = runs or max(r.run for r in calls)
-        ok = [r for r in calls if r.ok]
-        print(f"{model}: {len(ok)}/{len(cases) * asked} calls ok, {len(calls) - len(ok)} failed, "
-              f"{len(ids - {r.case_id for r in ok})} cases without any ok run.")
-        for why, n in Counter(r.status for r in calls if not r.ok).most_common():
-            example = next(r.error for r in calls if r.status == why and r.error)
-            message = re.search(r"'message': ['\"](.*?)['\"]", example)
-            print(f"  {why}: {n}  e.g. {(message.group(1) if message else example)[:150]}")
+        last = {r.key: r for r in calls}.values()
+        ok = [r for r in last if r.ok]
+        failed = [r for r in calls if not r.ok]
+        print(f"{model}: {len(ok)}/{len(cases) * asked} calls ok, {len(failed)} failed calls in total "
+              f"({len(last) - len(ok)} still failed), {len(ids - {r.case_id for r in ok})} cases without any ok run.")
+        for why, n in Counter(r.status for r in failed).most_common():
+            example = next(r.error for r in failed if r.status == why and r.error)
+            print(f"  {why}: {n}  e.g. {failure_message(example)}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -81,11 +81,11 @@ def main(argv: list[str] | None = None) -> int:
         run_judges(cases, models, args.runs, Checkpoint(path), args.timeout, args.workers, args.cooldown)
         print("[run] done. Next: `report`.")
     elif args.command == "status":
-        print_status(load_cases(ws), read_records(path).values(), args.runs)
+        print_status(load_cases(ws), read_history(path), args.runs)
     else:
         if not path.exists():
             raise SystemExit(f"No checkpoint at {path}: run `run` first.")
-        markdown = build_report(load_cases(ws), read_records(path).values(), args.model)
+        markdown = build_report(load_cases(ws), read_history(path), args.model)
         write_text(path.parent / "report.md", markdown)
         print(markdown)
     return 0

@@ -18,7 +18,11 @@ from pydantic import BaseModel, SecretStr
 from evaluations.judge_eval.run_eval.cases import EvalCase, Prepared, prepare
 from src.api.models.explanation_models import ExplanationError, ModelChoice
 from src.explanation import chat_models, config, llm_providers
-from src.explanation.chat_models import ModelCallError, OutOfTimeError, create_chat_model
+from src.explanation.chat_models import (
+    ModelCallError,
+    OutOfTimeError,
+    create_chat_model,
+)
 from src.explanation.checks import errors_from_judge
 from src.explanation.llm_providers import ALLOWED_PROVIDERS
 from src.explanation.schemas import JudgeFinding, JudgeReport
@@ -88,18 +92,24 @@ class JudgeRecord(BaseModel):
         return self.status == "ok"
 
 
-def read_records(path: Path) -> dict[tuple[str, str, int], JudgeRecord]:
-    """Last line of each key wins; unreadable lines are skipped. Lines of older versions load fine (extra keys ignored)."""
+def read_history(path: Path) -> list[JudgeRecord]:
+    """Every call ever made, in order (failed ones included, even if a later call of the same key succeeded).
+    Unreadable lines are skipped. Lines of older versions load fine (extra keys ignored)."""
 
-    records: dict[tuple[str, str, int], JudgeRecord] = {}
+    history: list[JudgeRecord] = []
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
             try:
-                record = JudgeRecord.model_validate_json(line)
+                history.append(JudgeRecord.model_validate_json(line))
             except ValueError:
                 continue
-            records[record.key] = record
-    return records
+    return history
+
+
+def read_records(path: Path) -> dict[tuple[str, str, int], JudgeRecord]:
+    """The current state: the last call of each (model, case, run)."""
+
+    return {record.key: record for record in read_history(path)}
 
 
 class Checkpoint:

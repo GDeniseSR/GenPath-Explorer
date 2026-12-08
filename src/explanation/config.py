@@ -24,7 +24,7 @@ MIN_RECURRING_PATHWAYS = 3
 MIN_RECURRING_CELL_TYPES = 2
 
 # Total end-to-end wall-clock time budget (in seconds) for generating and judging an explanation.
-TIME_BUDGET_SECONDS = 60
+TIME_BUDGET_SECONDS = 160
 
 # Per-request timeout (in seconds) for a single-section generator call. A model that takes
 # longer is NOT retried: it counts as a "timeout" error and the fallback chain takes over.
@@ -56,7 +56,7 @@ MAX_BACKOFF_SECONDS = 8.0
 # Rate limits are retried only if the provider says how long to wait (Retry-After header or
 # retry delay in the message) and that wait is at most this many seconds. With no such hint,
 # or a longer one (e.g. a daily quota), there is no retry: the fallback takes over.
-MAX_RATE_LIMIT_WAIT_SECONDS = 8
+MAX_RATE_LIMIT_WAIT_SECONDS = 60
 
 # Safety cap on rate-limit retries on the same model (the wait limit above does not bound them).
 MAX_RATE_LIMIT_RETRIES = 2
