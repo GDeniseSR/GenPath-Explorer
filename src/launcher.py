@@ -12,6 +12,76 @@ from src.paths import APP_DATA_DIR, SPLASH_HTML_PATH
 
 logger = logging.getLogger(__name__)
 
+
+def patch_webview_context_menu():
+    if sys.platform != "win32":
+        return
+
+    from webview.platforms import edgechromium
+
+    original = edgechromium.EdgeChrome.on_webview_ready
+    module_globals = original.__globals__
+
+    logger = module_globals["logger"]
+    _state = module_globals["_state"]
+    webview_settings = module_globals["webview_settings"]
+    DEFAULT_HTML = module_globals["DEFAULT_HTML"]
+    CoreWebView2WebResourceContext = module_globals[
+        "CoreWebView2WebResourceContext"
+    ]
+
+    def patched_on_webview_ready(self, sender, args):
+        if not args.IsSuccess:
+            logger.error(
+                'WebView2 initialization failed with exception:\n '
+                + str(args.InitializationException)
+            )
+            return
+
+        self.webview.CoreWebView2.SourceChanged += self.on_source_changed
+        sender.CoreWebView2.NewWindowRequested += self.on_new_window_request
+        sender.CoreWebView2.AddWebResourceRequestedFilter('*', CoreWebView2WebResourceContext.All)
+        sender.CoreWebView2.WebResourceResponseReceived += self.on_web_resource_response
+        sender.CoreWebView2.WebResourceRequested += self.on_web_resource_request
+
+        if _state['ssl'] or webview_settings['IGNORE_SSL_ERRORS']:
+            sender.CoreWebView2.ServerCertificateErrorDetected += self.on_certificate_error
+
+        sender.CoreWebView2.DownloadStarting += self.on_download_starting
+
+        settings = sender.CoreWebView2.Settings
+        settings.AreBrowserAcceleratorKeysEnabled = True
+        settings.AreDefaultContextMenusEnabled = True
+        settings.AreDefaultScriptDialogsEnabled = True
+        settings.AreDevToolsEnabled = _state['debug']
+        settings.IsBuiltInErrorPageEnabled = True
+        settings.IsScriptEnabled = True
+        settings.IsWebMessageEnabled = True
+        settings.IsStatusBarEnabled = _state['debug']
+        settings.IsSwipeNavigationEnabled = False
+        settings.IsZoomControlEnabled = True
+
+        if _state['user_agent']:
+            settings.UserAgent = _state['user_agent']
+
+        if _state['private_mode']:
+            # cookies persist even if UserDataFolder is in memory. We have to delete cookies manually.
+            sender.CoreWebView2.CookieManager.DeleteAllCookies()
+
+        if self.pywebview_window.real_url:
+            self.load_url(self.pywebview_window.real_url)
+        elif self.pywebview_window.html:
+            self.html = self.pywebview_window.html
+            self.load_html(self.pywebview_window.html, '')
+        else:
+            self.load_html(DEFAULT_HTML, '')
+
+        if _state['debug'] and webview_settings['OPEN_DEVTOOLS_IN_DEBUG']:
+            sender.CoreWebView2.OpenDevToolsWindow()
+
+    edgechromium.EdgeChrome.on_webview_ready = patched_on_webview_ready
+
+
 LOCK_PATH = APP_DATA_DIR / "app.lock"
 ALREADY_OPEN_MESSAGE = "GenPath Explorer ya esta abierto."
 
@@ -147,6 +217,11 @@ class Launcher:
             logger.warning("Another instance is already running. This one will exit.")
             return
 
+        try:
+            patch_webview_context_menu()
+        except Exception as exc:
+            logger.warning("Could not configure webview: %r", exc, exc_info=True)
+
         logger.info("Creating the loading window.")
         self.loading_window = webview.create_window(
             "GenPath Explorer",
@@ -168,42 +243,13 @@ class Launcher:
             logger.info("Starting the window system.")
             webview.start(
                 self.boot,
-                private_mode=False,
+                private_mode=True,
                 storage_path=str(APP_DATA_DIR / "pywebview"),
             )
             logger.info("The window system has stopped.")
         finally:
             self.stop_server()
             self.instance_lock.release()
-
-    @staticmethod
-    def configure_webview(window):
-        if sys.platform != "win32":
-            return
-
-        try:
-            native = getattr(window, "native", None)
-            wv = getattr(native, "webview", None)
-            if wv is None:
-                return
-
-            def apply():
-                core = getattr(wv, "CoreWebView2", None)
-                if core is not None:
-                    core.Settings.AreDefaultContextMenusEnabled = True
-                    core.Settings.AreBrowserAcceleratorKeysEnabled = True
-                    core.Settings.AreDevToolsEnabled = False
-                    core.Settings.IsStatusBarEnabled = False
-
-            if getattr(wv, "InvokeRequired", False):
-                from System import Action # type: ignore  # noqa: I001
-
-                wv.BeginInvoke(Action(apply))
-            else:
-                apply()
-        
-        except Exception as exc:
-            logger.warning("Could not configure webview: %r", exc, exc_info=True)
 
 
     def boot(self):
@@ -240,18 +286,17 @@ class Launcher:
 
             logger.info("Ready (%.1f s). Opening the main window at %s.", time.monotonic() - started, self.url)
             webview.settings["ALLOW_DOWNLOADS"] = True
-
+            
             main_window = webview.create_window(
                 APP_NAME,
                 self.url,
                 width=1400,
                 height=900,
+                maximized=True,
                 text_select=True,
                 zoomable=True,
             )
             main_window.events.closed += lambda: logger.info("The main window was closed.")
-            if sys.platform == "win32":
-                main_window.events.loaded += lambda: self.configure_webview(main_window)
 
             self.loading_window.destroy()
 
