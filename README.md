@@ -2,7 +2,7 @@
 
 > **Entidad colaboradora:** CIMUS - Centro Singular de Investigación en Medicina Molecular e Enfermidades Crónicas (USC)
 >
-> **Tutora profesional:** Catarina Allegue Toscano (`catarina.allegue@usc.es`)
+> **Tutora profesional:** Catarina Allegue Toscano, Miguel Hernández Gamarra
 >
 > **Asignatura:** Proyecto Integrador de IA II — Grado en Inteligencia Artificial (USC)
 
@@ -13,6 +13,23 @@ Este proyecto consiste en el desarrollo de una herramienta basada en Inteligenci
 El análisis compara, para cada tipo celular, las células tumorales con las células del mismo tipo presentes en controles sanos, permitiendo identificar cambios asociados al contexto tumoral. La dirección del enriquecimiento (NES), refleja la tendencia de expresión de los genes de cada ruta: un NES positivo indica un enriquecimiento hacia genes con mayor expresión en el tumor, mientras que uno negativo indica un enriquecimiento hacia genes con mayor expresión en los controles sanos.
 
 El proyecto aborda la dificultad que conlleva interpretar los resultados del análisis GSEA debido a su volumen y complejidad. Para facilitar esta tarea, se presentan los resultados mediante representaciones gráficas que permiten visualizar e identificar patrones de forma intuitiva. Además, mediante modelos de lenguaje (LLM), la herramienta transforma estos resultados en explicaciones en lenguaje natural, resumiendo los patrones y tendencias biológicas observados.
+
+## Equipo
+
+### Desarrollo
+
+| Nombre | Rol | Correo de Contacto |
+| ----- | ----- | ----- |
+| *Carla Piñeiro Santamaría* | Frontend Dev, Integración, Gestión de tareas, Datos y prototipos | <carla.pineiro.santamaria@rai.usc.es> |
+| *Gael Denise Soto Rodríguez* | AI Engineer, Backend, Distribución, Datos | <gaeldenise.soto@rai.usc.es> |
+
+### Otros participantes
+
+| Nombre | Rol | Correo de Contacto |
+| ----- | ----- | ----- |
+| *Clara Álvarez Rodríguez* | Coordinación de reuniones, documentación y test de usuario | <clara.alvarez0@rai.usc.es> |
+| *Daniel Souto Pazó* | Documentación y test de usuario | <daniel.souto.pazo@rai.usc.es> |
+
 
 ## Motivación
 
@@ -102,19 +119,3 @@ git push origin v0.1.0
 ## Dónde se guardan los datos
 
 Los datos del usuario (base de datos, registros, ajustes) están en la carpeta de datos de aplicación del sistema, por ejemplo `%LOCALAPPDATA%\GenPathExplorer` en Windows. Los registros están en la subcarpeta `logs`.
-
-## Equipo
-
-### Desarrollo
-
-| Nombre | Rol | Correo de Contacto |
-| ----- | ----- | ----- |
-| *Carla Piñeiro Santamaría* | Frontend Dev | <carla.pineiro.santamaria@rai.usc.es> |
-| *Gael Denise Soto Rodríguez* | AI Engineer | <gaeldenise.soto@rai.usc.es> |
-
-### Otros participantes
-
-| Nombre | Rol | Correo de Contacto |
-| ----- | ----- | ----- |
-| *Clara Álvarez Rodríguez* | Coordinación de reuniones, documentación y test de usuario | <clara.alvarez0@rai.usc.es> |
-| *Daniel Souto Pazó* | Documentación y test de usuario | <daniel.souto.pazo@rai.usc.es> |
