@@ -4,7 +4,7 @@
 >
 > **Tutora profesional:** Catarina Allegue Toscano, Miguel Hernández Gamarra
 >
-> **Asignatura:** Proyecto Integrador de IA II — Grado en Inteligencia Artificial (USC)
+> **Asignatura:** Proyecto Integrador de IA II - Grado en Inteligencia Artificial (USC)
 
 ## ¿Qué es?
 
